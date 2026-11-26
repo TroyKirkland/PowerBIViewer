@@ -55,6 +55,26 @@ A `.pbix` stores its model as compressed VertiPaq, which a browser can't read. `
 - **Model review**: unused measures and columns, broken references, bi-directional and many-to-many relationships, isolated tables, summed key columns, calculated columns and auto date/time tables.
 - Search (`/`; Enter also searches inside DAX and M), pan and zoom, **Fit** (`f`), views `1`–`4`, `l` for the selection's lineage, double-click to re-centre lineage, and **Export SVG**.
 
+## Estate view: many reports at once
+
+Open several files or a whole folder (or `./pbi2html.py path/to/folder/`) and the viewer opens in **estate view**. The project dropdown switches between the estate and any single report.
+
+- **Entities**: tables from every report grouped into business entities. Matching uses, in order:
+  1. the **physical object** the table reads (database table, the tables inside native SQL, or a file and sheet)
+  2. shared **physical columns**
+  3. similar names *and* columns (`DimProduct` ≈ `Products`)
+
+  Same-named tables with different sources stay separate and are labelled with their source.
+- **Semantics**: measures compared by what they compute. Each DAX column reference is traced through Power Query renames, merges and SQL aliases to its physical column, and referenced measures are expanded inline. That separates:
+  - **conflicting definitions**: same name, different logic. Each conflict says whether the formula itself differs or only a referenced measure does.
+  - **synonyms**: same logic, different names
+  - **consistent** measures
+
+  It also lists **column synonyms**: one physical column surfaced under different names.
+- **Provenance**: graph of source system → physical object → entity → report, for one entity, source or report, or the whole estate. Every column shows its physical origin, or the SQL, Power Query or DAX expression that derives it.
+
+Provenance reads Power Query steps (`Sql.Database`, navigation, `[Query="…"]` / `Value.NativeQuery`, `RenameColumns`, `AddColumn`, merges and expands) and a lightweight SQL parser (aliases, joins, sub-queries, CTEs). For older .pbix files, `pbi2html.py` recovers the Power Query from the DataMashup package via pbixray.
+
 ### About the DAX → SQL translation
 
 The translation is best effort, and every proposed metric view should be reviewed before it's run.

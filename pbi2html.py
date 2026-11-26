@@ -268,6 +268,26 @@ def model_from_sqlite(m, db):
     for pm in rows(db, "PerspectiveMeasure"):
         if pm.get("PerspectiveTableID") in ptab:
             ptab[pm["PerspectiveTableID"]]["measures"].append({"name": mname.get(pm.get("MeasureID"))})
+    # Older .pbix files keep Power Query in the DataMashup package; their partitions
+    # only hold a stub like  SELECT * FROM [Sales].  Swap in the real M where we can.
+    try:
+        mq = {r["Name"]: clean(r.get("Expression")) for r in m.mashup_queries.to_dict("records") if r.get("Name")}
+    except Exception:
+        mq = {}
+    if mq:
+        used = set()
+        for t in tables.values():
+            for part in t["partitions"]:
+                src = part["source"]
+                q = src.get("query") or src.get("expression") or ""
+                hit = re.fullmatch(r"\s*SELECT\s+\*\s+FROM\s+\[(.+)\]\s*", q or "", re.I | re.S)
+                if src.get("type") in ("query", "m") and hit and mq.get(hit.group(1)):
+                    part["source"] = {"type": "m", "expression": mq[hit.group(1)]}
+                    used.add(hit.group(1))
+        known = {e["name"] for e in exprs}
+        for name, expr in mq.items():
+            if name not in used and name not in known and expr:
+                exprs.append({"name": name, "kind": "m", "expression": expr})
     model_row = (rows(db, "Model") or [{}])[0]
     cultures = [{"name": c["Name"]} for c in rows(db, "Culture")]
     sources = [{"name": d["Name"], "type": d.get("Type"), "connectionString": d.get("ConnectionString")} for d in rows(db, "DataSource")]
@@ -387,6 +407,7 @@ def folder_bundles(root: Path, use_pbixray: bool):
             rel = p.relative_to(root.parent).as_posix()
             if p.suffix.lower() in (".pbix", ".pbit"):
                 b, note = zip_bundle(p, use_pbixray)
+                b["path"] = p.relative_to(root).parent.as_posix().strip(".")
                 bundles.append(b)
                 notes.append((p, note))
             elif interesting(rel) and p.stat().st_size < 300e6:
