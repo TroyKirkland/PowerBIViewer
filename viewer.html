@@ -92,6 +92,7 @@
   .dbx-wrap .sec { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; }
   .dbx-wrap .sec > summary { color: var(--text); }
   .dbx-wrap pre.code { max-height: 640px; }
+  table.grid.est td:first-child { width: 30%; } table.grid.est td { padding-right: 12px; }
   table.grid.dbx td:first-child { width: 28%; } table.grid.dbx td:nth-child(3) { width: 70px; }
   table.grid.dbx code, .dbx-wrap li code { font: 11.5px ui-monospace, Menlo, monospace; background: var(--code-bg); padding: 0 3px; border-radius: 3px; word-break: break-word; }
   #tabOpts { display: flex; align-items: center; gap: 8px; white-space: nowrap; min-width: 0; }
@@ -192,6 +193,9 @@
         <button class="tab" data-tab="lineage" title="Lineage of the selected object (2)">Lineage</button>
         <button class="tab" data-tab="report" title="Report pages (3)">Report</button>
         <button class="tab" data-tab="dbx" title="What to replicate in Databricks, with proposed metric views (4)">Databricks</button>
+        <button class="tab est" data-tab="entities" hidden title="Business entities across all reports (1)">Entities</button>
+        <button class="tab est" data-tab="semantics" hidden title="Measures compared across reports (2)">Semantics</button>
+        <button class="tab est" data-tab="provenance" hidden title="Source systems → objects → entities → reports (3)">Provenance</button>
         <span id="tabOpts"></span>
         <div class="grow"></div>
       </div>
@@ -1321,6 +1325,8 @@ const SVG_STYLE = `
   .node.broken .box { stroke: #d13438; stroke-dasharray: 4 3; }
   .edge .ln { fill: none; stroke: #9aa6b4; stroke-width: 1.5; }
   .edge.up .ln { stroke: #c9a24a; } .edge.down .ln { stroke: #7f9cc9; }
+  .edge.dim { opacity: .12; }
+  .edge.path .ln { stroke: #2b6cd4; stroke-width: 2.4; }
   .page-bg { fill: #fff; stroke: #cfd5dd; filter: drop-shadow(0 2px 6px rgba(16,24,40,.12)); }
   .page-t { font-size: 13px; font-weight: 650; fill: #6b7785; }
   .vis { cursor: pointer; }
@@ -1581,6 +1587,8 @@ function drawReport(P, out) {
    ===================================================================== */
 const MARKERS = `<marker id="ar-ln" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9aa6b4"/></marker>`;
 function renderView(doFit) {
+  if (S.estate) return renderEstateView(doFit);
+  document.querySelectorAll(".tab").forEach(b => b.hidden = b.classList.contains("est"));
   const P = cur(); if (!P) return;
   const isDbx = S.view === "dbx";
   $("#dbx").hidden = !isDbx; $("#zoom").style.display = $("#legend").style.display = isDbx ? "none" : "";
@@ -1660,6 +1668,7 @@ $("#zOut").onclick = () => { const r = svg.getBoundingClientRect(); zoomAt(0.8, 
 $("#zFit").onclick = fitView;
 svg.addEventListener("click", e => {
   if (drag && drag.moved) return;
+  if (S.estate) { const el = e.target.closest("[data-key]"); select(el ? el.dataset.key : null); return; }
   const P = cur(); if (!P) return;
   const el = e.target.closest("[data-key]");
   if (el) { select(el.dataset.key); return; }
@@ -1668,6 +1677,7 @@ svg.addEventListener("click", e => {
 });
 svg.addEventListener("dblclick", e => {
   const el = e.target.closest("[data-key]"); if (!el) return;
+  if (S.estate) { if (est().objs.get(el.dataset.key)) { S.estFocus = el.dataset.key; EST.provAll = false; renderView(true); select(el.dataset.key); } return; }
   openLineage(el.dataset.key);
 });
 
@@ -1675,6 +1685,7 @@ svg.addEventListener("dblclick", e => {
    Tabs, view options, selection, navigation
    ===================================================================== */
 function renderTabs() {
+  if (S.estate) return;
   const P = cur(); if (!P) return;
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === S.view));
   document.querySelector('.tab[data-tab="report"]').disabled = !P.report;
@@ -1700,6 +1711,7 @@ function renderTabs() {
   o.innerHTML = h;
 }
 $("#tabOpts").addEventListener("change", e => {
+  if (e.target.dataset.est) { EST[e.target.dataset.est] = e.target.checked; renderView(true); return; }
   const d = e.target.dataset.dbx;
   if (d) { DBX[d] = e.target.type === "checkbox" ? e.target.checked : (e.target.value.trim() || (d === "catalog" ? "main" : "powerbi")); renderDbx(cur()); if (S.sel) renderDetails(); return; }
   const k = e.target.dataset.opt; if (!k) return;
@@ -1716,6 +1728,7 @@ $("#dbx").addEventListener("click", e => {
   a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 });
 function setView(v) {
+  if (S.estate) { if (["entities", "semantics", "provenance"].includes(v)) { S.view = v; renderView(true); } return; }
   const P = cur(); if (!P || (v === "report" && !P.report)) return;
   S.view = v;
   if (v === "lineage" && !S.lineRoot && S.sel && lineageable(S.sel)) S.lineRoot = S.sel;
@@ -1733,6 +1746,15 @@ function usageSet(P, key) {
 function tableOfKey(P, k) { const o = P.objs.get(k); return !o ? null : o.kind === "table" ? o : o.table || null; }
 
 function nav(key) {
+  if (S.estate) {
+    const eo = est().objs.get(key);
+    if (S.view === "provenance" && eo && !provPath(key)) {
+      const target = eo.kind === "concept" ? (eo.entity && eo.entity.key) : eo.kind === "colgroup" ? eo.entity.key : key;
+      if (target) { S.estFocus = target; EST.provAll = false; renderView(true); }
+    }
+    select(key); if (S.view === "provenance") { const p = provPath(key); if (p) centerOn(p.root); }
+    return;
+  }
   const P = cur(); if (!P || !key) return;
   if (key.startsWith("broken:")) { const b = P.broken[+key.slice(7)]; if (b) key = b.owner; }
   const o = P.objs.get(key);
@@ -1760,6 +1782,18 @@ function select(key) {
   applySel(); renderDetails();
 }
 function applySel() {
+  if (S.estate) {
+    document.querySelectorAll("#side .ti").forEach(el => el.classList.toggle("sel", !!S.sel && el.dataset.key === S.sel));
+    vp.querySelectorAll(".node.sel, .node.dim, .edge.dim, .edge.path").forEach(n => n.classList.remove("sel", "dim", "path"));
+    if (S.view === "provenance" && S.sel) {
+      const path = provPath(S.sel);
+      if (path) {
+        vp.querySelectorAll(".node").forEach(n => { if (n.dataset.key === path.root) n.classList.add("sel"); else if (!path.nodes.has(n.dataset.key)) n.classList.add("dim"); });
+        vp.querySelectorAll(".edge[data-a]").forEach(n => n.classList.add(path.nodes.has(n.dataset.a) && path.nodes.has(n.dataset.b) && path.edges.has(n.dataset.a + "\u0002" + n.dataset.b) ? "path" : "dim"));
+      }
+    }
+    return;
+  }
   const P = cur(); if (!P) return;
   vp.querySelectorAll(".sel,.hl,.dn,.dim,.touch,.match").forEach(n => n.classList.remove("sel", "hl", "dn", "dim", "touch", "match"));
   const k = S.sel, o = k && P.objs.get(k);
@@ -1791,7 +1825,12 @@ function applySel() {
     each(".node", n => { if (n.dataset.key === k) n.classList.add("sel"); });
   } else if (S.view === "report") {
     const used = usageSet(P, k);
-    each(".vis", n => { if (n.dataset.key === k) n.classList.add("sel"); else if (used) { if (used.has(n.dataset.key)) n.classList.add("match"); else if (!n.classList.contains("grp")) n.classList.add("dim"); } });
+    // Only dim when something on this page uses the selection; otherwise the page looks empty.
+    const hits = used ? [...vp.querySelectorAll(".vis")].filter(n => used.has(n.dataset.key)).length : 0;
+    each(".vis", n => { if (n.dataset.key === k) n.classList.add("sel"); else if (hits) { if (used.has(n.dataset.key)) n.classList.add("match"); else if (!n.classList.contains("grp")) n.classList.add("dim"); } });
+    const note = $("#stageMsg");
+    if (used && !hits) { note.hidden = false; note.style.alignItems = "flex-start"; note.innerHTML = `<span class="pill warn" style="pointer-events:auto">${esc(objName(o))} isn't used on this page${[...used].some(x => x.startsWith("v:")) ? " (pick a page marked “using selection”)" : ""}</span>`; }
+    else if (S.view === "report" && note.querySelector(".pill")) note.hidden = true;
   }
 }
 
@@ -1829,6 +1868,7 @@ function fieldItem(P, o) {
   return ti(o.key, meta, o.name, { extra, cls: o.hidden ? "hid" : "", title: `${objMeta(o).label}${o.hidden ? " (hidden)" : ""}` });
 }
 function renderSide() {
+  if (S.estate) return renderEstateSide();
   const P = cur(), M = P.model, R = P.report;
   let h = "";
   for (const b of P.banners || []) h += `<div class="banner">${b}</div>`;
@@ -1877,19 +1917,22 @@ $("#side").addEventListener("click", e => {
   if (car && car.textContent || it.dataset.folder) { li.classList.toggle("closed"); const c = it.querySelector(".car"); if (c) c.textContent = li.classList.contains("closed") ? "▸" : "▾"; if (!it.dataset.key) return; if (car) return; }
   if (it.dataset.key) nav(it.dataset.key);
 });
-$("#side").addEventListener("dblclick", e => { const it = e.target.closest(".ti[data-key]"); if (it) openLineage(it.dataset.key); });
+$("#side").addEventListener("dblclick", e => { const it = e.target.closest(".ti[data-key]"); if (!it) return; if (S.estate) { S.estFocus = it.dataset.key; EST.provAll = false; S.view = "provenance"; renderView(true); select(it.dataset.key); } else openLineage(it.dataset.key); });
 $("#side").addEventListener("toggle", e => { if (e.target.matches("details.group")) groupOpen[e.target.dataset.g] = e.target.open; }, true);
 $("#side").addEventListener("change", e => { if (e.target.dataset.sopt === "autoDate") { S.opt.autoDate = e.target.checked; renderSide(); if (S.view === "model") renderView(true); } });
 document.addEventListener("click", e => {
   const cp = e.target.closest("[data-copy]");
   if (cp) { navigator.clipboard && navigator.clipboard.writeText((cp.dataset.copy[0] === "d" ? dbxStore[+cp.dataset.copy.slice(1)] : copyStore[+cp.dataset.copy]) || ""); cp.textContent = "Copied"; setTimeout(() => cp.textContent = "Copy", 1200); return; }
-  const a = e.target.closest("#details [data-key], #tabOpts [data-key]");
+  const pk = e.target.closest("[data-pk]");
+  if (pk) { e.preventDefault(); const [i, k] = pk.dataset.pk.split(/\|(.*)/s); S.estate = false; switchProject(+i); if (k && k !== "model") nav(k); return; }
+  const a = e.target.closest("#details [data-key], #tabOpts [data-key], #dbx [data-key]");
   if (a) { e.preventDefault(); nav(a.dataset.key); return; }
   const act = e.target.closest("#details [data-act]");
   if (act) {
     const k = act.dataset.arg;
     if (act.dataset.act === "lineage") openLineage(k);
     if (act.dataset.act === "dbx") setView("dbx");
+    if (act.dataset.act === "estfocus") { S.estFocus = k; EST.provAll = false; S.view = "provenance"; renderView(true); applySel(); }
     if (act.dataset.act === "diagram") { S.view = "model"; renderView(true); nav(k); }
     if (act.dataset.act === "report") { const u = usageSet(cur(), k); const pg = cur().report.pages.find(p => p.visuals.some(v => u && u.has(v.key))); S.view = "report"; if (pg) S.page = pg.name; renderView(true); select(k); }
   }
@@ -2003,6 +2046,7 @@ const statsKV = st => st ? [["Distinct values", fmtNum(st.cardinality)], ["Dicti
 function renderDetails() {
   const P = cur(), el = $("#details");
   copyStore.length = 0;
+  if (S.estate) { el.innerHTML = estateDetails(S.sel); el.scrollTop = 0; return; }
   if (!P || !S.sel) { el.innerHTML = `<div class="empty">Select a table, column, measure, relationship or visual to see its details.<br><br>Tip: double-click anything to see its lineage.</div>`; return; }
   const k = S.sel;
   if (k === "model") el.innerHTML = detailsModel(P);
@@ -2248,6 +2292,702 @@ function detailsReport(P, R) {
   if (R.filters.length) h += sec("Report filters", fieldList(P, R.filters), { n: R.filters.length });
   if (R.bookmarks.length) h += sec("Bookmarks", `<ul class="links">${R.bookmarks.map(b => `<li>${esc(b)}</li>`).join("")}</ul>`, { n: R.bookmarks.length, open: false });
   return h;
+}
+
+/* =====================================================================
+   Provenance: Power Query steps + native SQL → physical objects/columns
+   ===================================================================== */
+const normId = s => lc(String(s ?? "").trim().replace(/^\[(.*)\]$/s, "$1").replace(/^"(.*)"$/s, "$1").replace(/^`(.*)`$/s, "$1"));
+function mUnescape(s) { return String(s).replace(/#\((lf|cr|tab|cr,lf)\)/gi, m => /tab/i.test(m) ? "\t" : "\n").replace(/#\(00([0-9a-f]{2})\)/gi, (m, h) => String.fromCharCode(parseInt(h, 16))); }
+
+/* Small SQL reader: tables (FROM/JOIN, subqueries, CTEs) and select items with their origin. */
+function sqlTokens(s) {
+  const out = []; let i = 0; const n = s.length;
+  while (i < n) {
+    const c = s[i], c2 = s.substr(i, 2);
+    if (c2 === "--") { let j = s.indexOf("\n", i); if (j < 0) j = n; i = j; continue; }
+    if (c2 === "/*") { let j = s.indexOf("*/", i + 2); i = j < 0 ? n : j + 2; continue; }
+    if (/\s/.test(c)) { i++; continue; }
+    if (c === "'") { let j = i + 1; while (j < n) { if (s[j] === "'") { if (s[j + 1] === "'") { j += 2; continue; } j++; break; } j++; } out.push({ t: "str", v: s.slice(i, j) }); i = j; continue; }
+    if (c === "[") { let j = s.indexOf("]", i); if (j < 0) j = n - 1; out.push({ t: "id", v: s.slice(i + 1, j), q: 1 }); i = j + 1; continue; }
+    if (c === '"' || c === "`") { let j = s.indexOf(c, i + 1); if (j < 0) j = n - 1; out.push({ t: "id", v: s.slice(i + 1, j), q: 1 }); i = j + 1; continue; }
+    let m;
+    if ((m = /^[A-Za-z_@#À-￿][\w@#$À-￿]*/.exec(s.slice(i, i + 200)))) { out.push({ t: "id", v: m[0] }); i += m[0].length; continue; }
+    if ((m = /^\d+(\.\d+)?/.exec(s.slice(i, i + 40)))) { out.push({ t: "num", v: m[0] }); i += m[0].length; continue; }
+    out.push({ t: "op", v: c }); i++;
+  }
+  return out;
+}
+const SQL_STOP = new Set("where group order having union except intersect limit window qualify option for".split(" "));
+const SQL_JOIN = new Set("join inner left right full outer cross natural apply lateral".split(" "));
+function sqlParse(sql) {
+  const toks = sqlTokens(sql), res = { tables: [], columns: [], star: false, ctes: new Set() };
+  const kw = (t, w) => t && t.t === "id" && !t.q && lc(t.v) === w;
+  const parseSelect = (s, e, depth) => {           // tokens [s,e): one SELECT statement
+    let i = s;
+    while (i < e && !kw(toks[i], "select")) i++;
+    if (i >= e) return [];
+    i++;
+    if (kw(toks[i], "distinct") || kw(toks[i], "all")) i++;
+    if (kw(toks[i], "top")) { i++; if (toks[i] && toks[i].v === "(") { while (i < e && toks[i].v !== ")") i++; i++; } else i++; if (kw(toks[i], "percent")) i++; }
+    // select list until top-level FROM
+    let d = 0, cur = [], items = [];
+    for (; i < e; i++) {
+      const t = toks[i];
+      if (t.v === "(") d++; else if (t.v === ")") d--;
+      if (d === 0 && kw(t, "from")) break;
+      if (d === 0 && t.v === ",") { items.push(cur); cur = []; continue; }
+      cur.push(t);
+    }
+    if (cur.length) items.push(cur);
+    // FROM clause
+    const aliases = new Map(), fromTables = [];
+    if (kw(toks[i], "from")) {
+      i++; d = 0; let ref = [];
+      const flush = () => {
+        if (!ref.length) return;
+        if (ref[0].v === "(") { // derived table: recurse
+          let k = 1, dd = 1; while (k < ref.length && dd) { if (ref[k].v === "(") dd++; else if (ref[k].v === ")") dd--; k++; }
+          const sub = ref.slice(1, k - 1); const subStart = toks.indexOf(sub[0]);
+          if (subStart >= 0) parseSelect(subStart, subStart + sub.length, depth + 1);
+          let a = ref.slice(k).filter(t => !kw(t, "as"))[0]; if (a) aliases.set(lc(a.v), { derived: true });
+        } else {
+          const parts = []; let k = 0;
+          while (k < ref.length && ref[k].t === "id") { parts.push(ref[k].v); k++; if (ref[k] && ref[k].v === ".") { k++; while (ref[k] && ref[k].v === ".") { parts.push(""); k++; } } else break; }
+          if (parts.length) {
+            let rest = ref.slice(k).filter(t => !kw(t, "as"));
+            if (kw(rest[0], "tablesample") || kw(rest[0], "with")) rest = [];
+            const alias = rest[0] && rest[0].t === "id" && !kw(rest[0], "on") ? rest[0].v : parts[parts.length - 1];
+            const tb = { parts, alias };
+            if (parts.length === 1 && res.ctes.has(lc(parts[0]))) tb.cte = true;
+            else { fromTables.push(tb); res.tables.push(tb); }
+            aliases.set(lc(alias), tb); aliases.set(lc(parts[parts.length - 1]), tb);
+          }
+        }
+        ref = [];
+      };
+      for (; i < e; i++) {
+        const t = toks[i];
+        if (t.v === "(") d++; else if (t.v === ")") d--;
+        if (d < 0) break;
+        if (d === 0 && t.t === "id" && !t.q && SQL_STOP.has(lc(t.v))) break;
+        if (d === 0 && (t.v === "," || (t.t === "id" && !t.q && SQL_JOIN.has(lc(t.v))))) { flush(); continue; }
+        if (d === 0 && kw(t, "on")) { flush(); let dd = 0; for (i++; i < e; i++) { const u = toks[i]; if (u.v === "(") dd++; else if (u.v === ")") dd--; if (dd === 0 && (u.v === "," || (u.t === "id" && !u.q && (SQL_JOIN.has(lc(u.v)) || SQL_STOP.has(lc(u.v)))))) { i--; break; } } continue; }
+        ref.push(t);
+      }
+      flush();
+    }
+    // subqueries elsewhere (WHERE … IN (SELECT …)) still contribute tables
+    for (let k = i; k < e; k++) if (kw(toks[k], "select") && toks[k - 1] && toks[k - 1].v === "(") { let dd = 1, j = k; while (j < e && dd) { j++; if (toks[j] && toks[j].v === "(") dd++; else if (toks[j] && toks[j].v === ")") dd--; } parseSelect(k, j, depth + 1); k = j; }
+    // select items → name + origin
+    const cols = [];
+    const single = fromTables.length === 1 ? fromTables[0] : null;
+    for (const it of items) {
+      if (!it.length) continue;
+      if (it.length === 1 && it[0].v === "*") { res.star = true; cols.push({ star: true, table: single }); continue; }
+      if (it.length === 3 && it[2].v === "*") { const tb = aliases.get(lc(it[0].v)); res.star = true; cols.push({ star: true, table: tb && !tb.derived ? tb : null }); continue; }
+      let name = null, expr = it;
+      if (it.length > 2 && it[1].v === "=" && it[0].t === "id") { name = it[0].v; expr = it.slice(2); }       // T-SQL alias = expr
+      else if (it.length > 2 && kw(it[it.length - 2], "as")) { name = it[it.length - 1].v; expr = it.slice(0, -2); }
+      else if (it.length > 1 && it[it.length - 1].t === "id" && !(it[it.length - 2].v === ".") && /^(id|str|num|op)$/.test(it[it.length - 2].t) && !(it[it.length - 2].t === "op" && /^[-+*\/%,(]$/.test(it[it.length - 2].v) === false && false)) {
+        const prev = it[it.length - 2];
+        if (prev.t !== "op" || prev.v === ")") { name = it[it.length - 1].v; expr = it.slice(0, -1); }
+      }
+      let origin = null;
+      if (expr.length === 1 && expr[0].t === "id") origin = { table: single, column: expr[0].v };
+      else if (expr.length === 3 && expr[0].t === "id" && expr[1].v === "." && expr[2].t === "id") { const tb = aliases.get(lc(expr[0].v)); origin = { table: tb && !tb.derived ? tb : null, column: expr[2].v }; }
+      else if (expr.length === 5 && expr[1].v === "." && expr[3].v === "." && expr[4].t === "id") { const tb = aliases.get(lc(expr[2].v)) || aliases.get(lc(expr[0].v)); origin = { table: tb && !tb.derived ? tb : null, column: expr[4].v }; }
+      if (!name) name = origin ? origin.column : expr.map(t => t.v).join("");
+      const text = expr.map(t => t.t === "str" ? t.v : t.v).join(" ").replace(/ \. /g, ".").replace(/ ?([(),]) ?/g, "$1");
+      // columns referenced by a derived expression
+      const refs = [];
+      for (let k = 0; k < expr.length; k++) if (expr[k].t === "id" && !(expr[k + 1] && expr[k + 1].v === "(") && !(expr[k + 1] && expr[k + 1].v === ".") && !/^(as|case|when|then|else|end|and|or|not|null|is|in|like|between|cast|convert|varchar|nvarchar|int|bigint|date|datetime|decimal|float|char|over|partition|by|distinct|year|month|day)$/i.test(expr[k].v)) {
+        const pre = expr[k - 1] && expr[k - 1].v === "." && expr[k - 2] ? aliases.get(lc(expr[k - 2].v)) : single;
+        refs.push({ table: pre && !pre.derived ? pre : null, column: expr[k].v });
+      }
+      cols.push({ name, origin, expr: origin ? null : text, refs });
+    }
+    if (depth === 0) res.columns.push(...cols);
+    return cols;
+  };
+  // CTEs
+  let start = 0;
+  if (kw(toks[0], "with")) {
+    let i = 1;
+    for (;;) {
+      const name = toks[i]; if (!name) break; res.ctes.add(lc(name.v)); i++;
+      if (toks[i] && toks[i].v === "(") { while (i < toks.length && toks[i].v !== ")") i++; i++; }
+      if (kw(toks[i], "as")) i++;
+      if (!(toks[i] && toks[i].v === "(")) break;
+      let d = 1, j = i + 1; while (j < toks.length && d) { if (toks[j].v === "(") d++; else if (toks[j].v === ")") d--; j++; }
+      parseSelect(i + 1, j - 1, 1); i = j;
+      if (toks[i] && toks[i].v === ",") { i++; continue; }
+      break;
+    }
+    start = i;
+  }
+  // top-level statement(s), including UNION branches (columns from the first)
+  let seg = start, first = true, d = 0;
+  for (let k = start; k <= toks.length; k++) {
+    const t = toks[k];
+    if (t && t.v === "(") d++; else if (t && t.v === ")") d--;
+    if (k === toks.length || (d === 0 && (kw(t, "union") || kw(t, "except") || kw(t, "intersect")))) {
+      const before = res.columns.length; parseSelect(seg, k, first ? 0 : 1); if (!first) res.columns.length = before;
+      first = false; seg = k + 1;
+    }
+  }
+  return res;
+}
+
+/* Power Query steps → { system, objects:[{id,label}], resolve(colName) → origin } */
+function mSteps(expr) {
+  const toks = mTokens(expr || "");
+  let i = 0; while (i < toks.length && !(toks[i].t === "word" && toks[i].v === "let")) i++;
+  if (i >= toks.length) return { steps: [{ name: "_", toks: toks.filter(t => t.t !== "ws" && t.t !== "cmt") }], result: "_" };
+  i++;
+  const steps = []; let d = 0, cur = [], name = null;
+  for (; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.t === "ws" || t.t === "cmt") continue;
+    if ("([{".includes(t.v) && t.t === "op") d++; else if (")]}".includes(t.v) && t.t === "op") d--;
+    if (t.t === "word" && t.v === "let" ) d++;
+    if (t.t === "word" && t.v === "in") { if (d === 0) { if (name) steps.push({ name, toks: cur }); break; } d--; }
+    if (d === 0 && name === null && (t.t === "word" || t.t === "qid")) { name = t.name; continue; }
+    if (d === 0 && name !== null && cur.length === 0 && t.v === "=") continue;
+    if (d === 0 && t.v === ",") { steps.push({ name, toks: cur }); name = null; cur = []; continue; }
+    cur.push(t);
+  }
+  const rest = toks.slice(i + 1).filter(t => t.t !== "ws" && t.t !== "cmt");
+  return { steps, result: rest.length === 1 ? rest[0].name : rest.length ? null : (steps.length ? steps[steps.length - 1].name : null), resultToks: rest };
+}
+function stringList(toks, from) { // {{"a","b"},{"c","d"}} or {"a","b"} starting at index of "{"
+  const out = []; let d = 0, cur = [];
+  for (let j = from; j < toks.length; j++) {
+    const t = toks[j];
+    if (t.v === "{") { d++; if (d === 2) cur = []; continue; }
+    if (t.v === "}") { if (d === 2) out.push(cur); d--; if (d === 0) return [out, j]; continue; }
+    if (t.t === "str") { if (d === 1) out.push([t.val]); else cur.push(t.val); }
+  }
+  return [out, toks.length];
+}
+function callArgs(toks, k) { // toks[k] is "(" → array of token arrays
+  const args = []; let d = 0, cur = [];
+  for (let j = k; j < toks.length; j++) {
+    const t = toks[j];
+    if ("([{".includes(t.v) && t.t === "op") { d++; if (d === 1) continue; }
+    if (")]}".includes(t.v) && t.t === "op") { d--; if (d === 0) { args.push(cur); return args; } }
+    if (d === 1 && t.v === ",") { args.push(cur); cur = []; continue; }
+    cur.push(t);
+  }
+  args.push(cur); return args;
+}
+const fileBase = p => { const b = String(p).split(/[\\/]/).pop(); try { return decodeURIComponent(b); } catch (e) { return b; } };
+function systemKey(conn, args) {
+  const a = args.map(x => String(x ?? ""));
+  const host = s => lc(s).replace(/^(\.|\(local\)|localhost|127\.0\.0\.1)$/, "localhost");
+  switch (conn) {
+    case "Sql.Database": case "Sql.Databases": return { kind: "SQL Server", server: host(a[0]), database: lc(a[1] || "") };
+    case "Snowflake.Databases": return { kind: "Snowflake", server: host(a[0]), database: "" };
+    case "Databricks.Catalogs": case "Databricks.Query": case "DatabricksMultiCloud.Catalogs": return { kind: "Databricks", server: host(a[0]), database: "" };
+    case "File.Contents": case "Web.Contents": return { kind: "File", server: "", database: lc(fileBase(a[0])) };
+    default: return { kind: CONNECTORS[conn] || conn, server: host(a[0] || ""), database: lc(a[1] || "") };
+  }
+}
+
+/** Provenance for one table (or shared expression) in project P. */
+function tableProvenance(P, owner, seen = new Set()) {
+  const M = P.model;
+  if (owner.kind === "table" && owner._prov) return owner._prov;
+  const prov = { system: null, objects: [], native: null, ops: [], upstream: null, embedded: false, calc: false, label: "" };
+  const part = owner.kind === "table" ? (owner.partitions.find(p => p.type === "m" || p.type === "policyrange") || owner.partitions[0]) : { type: "m", expression: owner.expression };
+  if (!part) { prov.label = M.inferred ? "unknown (inferred model)" : "no source"; return (owner._prov = prov); }
+  if (part.type === "calculated" || part.type === "calculationgroup") { prov.calc = true; prov.label = part.type === "calculated" ? "DAX calculated table" : "calculation group"; return (owner._prov = prov); }
+  const { steps, result } = mSteps(part.expression);
+  const byName = new Map(steps.map(s => [s.name, s]));
+  // Walk the chain from the result back to the source
+  const chain = []; let at = result, guard = 0;
+  while (at && byName.has(at) && guard++ < 200) {
+    const st = byName.get(at); chain.unshift(st);
+    const prevRef = st.toks.find(t => (t.t === "word" || t.t === "qid") && byName.has(t.name) && t.name !== at);
+    at = prevRef ? prevRef.name : null;
+  }
+  if (!chain.length && steps.length) chain.push(...steps);
+  let navParts = [];
+  for (const st of chain) {
+    const t = st.toks;
+    // Source connector call
+    const ci = t.findIndex(x => x.t === "word" && CONNECTORS[x.v]);
+    if (ci >= 0 && !prov.system) {
+      const args = callArgs(t, ci + 1);
+      const val = a => { const r = a.filter(x => x.t !== "ws"); if (r.length === 1 && r[0].t === "str") return r[0].val;
+        if (r.length === 1 && (r[0].t === "word" || r[0].t === "qid") && M.exprByName.has(r[0].name)) { const E = M.exprByName.get(r[0].name); return E.isParam ? E.paramValue : r[0].name; }
+        const inner = r.findIndex(x => x.t === "word" && CONNECTORS[x.v]); if (inner >= 0) { const ia = callArgs(r, inner + 1); return val(ia[0] || []); } return r.map(x => x.v).join(""); };
+      const conn = t[ci].v === "Excel.Workbook" ? "File.Contents" : t[ci].v;
+      prov.system = { connector: conn, ...systemKey(conn, args.slice(0, 2).map(val)), label: mAnalyse(st.toks.map(x => x.v).join(" "), M).sources.map(s => s.label)[0] || CONNECTORS[conn] };
+      const fmt = t.slice(0, ci).reverse().find(x => x.t === "word" && M_FORMATS[x.v]); if (fmt) prov.system.format = M_FORMATS[fmt.v];
+      // [Query="…"] option record
+      for (const a of args.slice(2)) { const qk = a.findIndex(x => x.t === "word" && /^Query$/i.test(x.v)); if (qk >= 0) { const q = a.slice(qk).find(x => x.t === "str"); if (q) prov.native = mUnescape(q.val); } }
+    }
+    const nq = t.findIndex(x => x.t === "word" && x.v === "Value.NativeQuery");
+    if (nq >= 0) { const args = callArgs(t, nq + 1); const q = (args[1] || []).find(x => x.t === "str"); if (q) prov.native = mUnescape(q.val); }
+    // Upstream query reference (Source = #"Sales Base")
+    if (!prov.system && !prov.upstream) { const r = t.filter(x => x.t !== "ws"); if (r.length >= 1 && (r[0].t === "word" || r[0].t === "qid") && M.exprByName.has(r[0].name) && !seen.has(r[0].name)) { const E = M.exprByName.get(r[0].name); if (!E.isParam) { seen.add(E.name); prov.upstream = { expr: E, prov: tableProvenance(P, E, seen) }; } } }
+    // Navigation: X{[Schema="dbo",Item="T"]}[Data] / {[Name="…",Kind="…"]}
+    for (let k = 0; k < t.length; k++) if (t[k].v === "{" && t[k + 1] && t[k + 1].v === "[") {
+      const rec = {}; let j = k + 2;
+      while (j < t.length && t[j].v !== "]") { if ((t[j].t === "word" || t[j].t === "qid") && t[j + 1] && t[j + 1].v === "=" && t[j + 2] && t[j + 2].t === "str") { rec[t[j].name] = t[j + 2].val; j += 3; } else j++; }
+      if (rec.Item || rec.Name) navParts.push(rec);
+    }
+    // Column operations
+    const fi = t.findIndex(x => x.t === "word" && /^Table\.(RenameColumns|AddColumn|DuplicateColumn|ExpandTableColumn|ExpandRecordColumn|NestedJoin|Join|SelectColumns|PromoteHeaders|Combine|Group|Pivot|Unpivot|UnpivotOtherColumns)$/.test(x.v));
+    if (fi >= 0) {
+      const f = t[fi].v.slice(6), args = callArgs(t, fi + 1);
+      if (f === "RenameColumns") { const b = (args[1] || []).findIndex(x => x.v === "{"); if (b >= 0) prov.ops.push({ op: "rename", pairs: stringList(args[1], b)[0].filter(p => p.length === 2) }); }
+      else if (f === "AddColumn") { const nm = (args[1] || []).find(x => x.t === "str"); if (nm) prov.ops.push({ op: "add", name: nm.val, expr: (args[2] || []).map(x => x.v).join(" ").replace(/\s+/g, " ").trim() }); }
+      else if (f === "DuplicateColumn") { const s = args.map(a => (a.find(x => x.t === "str") || {}).val); prov.ops.push({ op: "dup", from: s[1], to: s[2] }); }
+      else if (f === "ExpandTableColumn" || f === "ExpandRecordColumn") { const col = (args[1] || []).find(x => x.t === "str"); const b2 = (args[2] || []).findIndex(x => x.v === "{"), b3 = (args[3] || []).findIndex(x => x.v === "{");
+        const src = b2 >= 0 ? stringList(args[2], b2)[0].map(x => x[0]) : [], dst = b3 >= 0 ? stringList(args[3], b3)[0].map(x => x[0]) : src;
+        prov.ops.push({ op: "expand", col: col && col.val, pairs: src.map((s, k) => [s, dst[k] || s]) }); }
+      else if (f === "NestedJoin" || f === "Join") { const other = (args[2] || []).find(x => (x.t === "word" || x.t === "qid") && M.exprByName.has(x.name)); const nm = (args[4] || []).find(x => x.t === "str");
+        if (other) prov.ops.push({ op: "join", expr: M.exprByName.get(other.name), col: nm && nm.val }); }
+      else if (/Group|Pivot|Unpivot|Combine/.test(f)) prov.ops.push({ op: "reshape", f });
+    }
+  }
+  if (/Binary\.Decompress\s*\(\s*Binary\.FromText|^\s*let\s+Source\s*=\s*#table/.test(part.expression)) prov.embedded = true;
+  // Physical objects
+  const sys = prov.system;
+  const objId = parts => { const p = parts.map(normId).filter(Boolean);
+    if (sys && sys.kind === "SQL Server") { const name = p[p.length - 1], schema = p.length >= 2 ? p[p.length - 2] : "dbo", db = p.length >= 3 ? p[p.length - 3] : sys.database; return `${sys.kind}|${sys.server}|${db}.${schema || "dbo"}.${name}`; }
+    return `${sys ? sys.kind + "|" + sys.server + "|" + sys.database : "?"}|${p.join(".")}`; };
+  if (prov.native) {
+    prov.sql = sqlParse(prov.native);
+    prov.objects = prov.sql.tables.map(tb => ({ id: objId(tb.parts), label: tb.parts.filter(Boolean).join("."), tb }));
+  } else if (navParts.length && sys) {
+    const parts = sys.kind === "SQL Server" ? [navParts[0].Schema || "dbo", navParts[0].Item || navParts[0].Name] : navParts.map(r => r.Schema ? r.Schema + "." + (r.Item || r.Name) : (r.Item || r.Name));
+    prov.objects = [{ id: objId(parts), label: (sys.kind === "File" ? fileBase(sys.database) + " › " : "") + parts.join(".") }];
+  } else if (sys && sys.kind === "File") {
+    prov.objects = [{ id: `File||${sys.database}`, label: fileBase(sys.database) }];
+  } else if (prov.upstream) prov.objects = prov.upstream.prov.objects;
+  else if (prov.embedded) prov.objects = [{ id: `Embedded|${P.name}|${owner.name}`, label: "Embedded data", embedded: true }];
+  prov.label = prov.objects.length ? prov.objects.map(o => o.label).join(", ") : sys ? sys.label : "unknown source";
+  if (owner.kind === "table") owner._prov = prov;
+  return prov;
+}
+/** Origin of a model column name in a provenance: { object, column, derived?, expr?, path:[…] } */
+function resolveColumn(prov, name, depth = 0) {
+  const path = []; let n = name;
+  for (let k = prov.ops.length - 1; k >= 0; k--) {
+    const o = prov.ops[k];
+    if (o.op === "rename") { const p = o.pairs.find(p => p[1] === n); if (p) { if (p[0] !== p[1]) path.unshift(`renamed ${p[0]} → ${p[1]}`); n = p[0]; } }
+    else if (o.op === "add" && o.name === n) return { derived: true, expr: o.expr, path: ["Power Query: " + o.expr, ...path] };
+    else if (o.op === "dup" && o.to === n) { path.unshift(`duplicated from ${o.from}`); n = o.from; }
+    else if (o.op === "expand") { const p = o.pairs.find(p => p[1] === n); if (p) {
+      const j = prov.ops.slice(0, k).reverse().find(x => x.op === "join" && (!o.col || x.col === o.col));
+      if (j && depth < 4) { const up = tableProvenance(cur() || { model: null }, j.expr); const r = up ? resolveColumn(up, p[0], depth + 1) : null; if (r) return { ...r, path: [...r.path, `merged from ${j.expr.name}`, ...path] }; }
+      return { derived: true, expr: `expanded from ${o.col}`, path }; } }
+    else if (o.op === "reshape") return { derived: true, expr: `after Table.${o.f}`, path };
+  }
+  if (prov.sql) {
+    const c = prov.sql.columns.find(c => !c.star && lc(c.name) === lc(n));
+    if (c && c.origin) { const tb = c.origin.table || (prov.sql.tables.length === 1 ? prov.sql.tables[0] : null); const ob = tb && prov.objects.find(o => o.tb === tb);
+      return { object: ob || null, column: c.origin.column, path: [...(lc(c.origin.column) !== lc(n) ? [`SQL alias ${c.origin.column} → ${n}`] : []), ...path] }; }
+    if (c && c.expr) return { derived: true, expr: "SQL: " + c.expr, refs: c.refs, path };
+    const st = prov.sql.columns.find(c => c.star);
+    if (st) { const tb = st.table || prov.sql.tables[0]; return { object: tb ? prov.objects.find(o => o.tb === tb) : prov.objects[0], column: n, path, assumed: true }; }
+    return null;
+  }
+  if (prov.upstream && depth < 4) { const r = resolveColumn(prov.upstream.prov, n, depth + 1); return r ? { ...r, path: [...r.path, `via ${prov.upstream.expr.name}`, ...path] } : null; }
+  if (prov.objects.length) return { object: prov.objects[0], column: n, path };
+  return null;
+}
+
+/* =====================================================================
+   Estate: common semantics across many reports
+   ===================================================================== */
+function uf(n) { const p = Array.from({ length: n }, (_, i) => i); const f = x => p[x] === x ? x : (p[x] = f(p[x])); return { f, u: (a, b) => { a = f(a); b = f(b); if (a !== b) p[b] = a; } }; }
+const normCol = s => lc(s).replace(/\$/g, "dollar").replace(/#/g, "count").replace(/%/g, "pct").replace(/[^a-z0-9]/g, "");
+function normEntity(s) {
+  let n = lc(s).replace(/^(dim|fact|fct|vw|v|tbl|tb|d|f|dw|stg|rpt)[_\s.-]+/, "").replace(/^(dim|fact)(?=[a-z])/, "").replace(/[^a-z0-9]/g, "");
+  if (n.length > 4) n = n.replace(/ies$/, "y").replace(/(ss)es$/, "$1").replace(/([^s])s$/, "$1");
+  return n;
+}
+function lev(a, b) { if (a === b) return 0; const m = a.length, n = b.length; if (!m || !n) return m || n; let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; } return prev[n]; }
+const nameSim = (a, b) => 1 - lev(a, b) / Math.max(1, a.length, b.length);
+const jac = (a, b) => { if (!a.size || !b.size) return 0; let i = 0; for (const x of a) if (b.has(x)) i++; return i / (a.size + b.size - i); };
+function fnv(s) { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36); }
+const projLabel = P => P.where ? `${P.name} (${P.where})` : P.name;
+
+function buildEstate(projects) {
+  const E = { projects, tables: [], entities: [], concepts: [], systems: new Map(), objects: new Map(), objs: new Map() };
+  // 1. Table instances with provenance
+  projects.forEach((P, pi) => {
+    const prevS = S.pi; S.pi = pi;  // resolveColumn may consult cur() for merged queries
+    for (const T of P.model.tables) {
+      if (T.autoDate || T.calcGroup || T.isFieldParam || T.tkind === "measures") continue;
+      if (!T.columns.length) continue;
+      const prov = tableProvenance(P, T);
+      const cols = T.columns.map(C => {
+        let o = null;
+        if (C.ctype !== "calculated") { try { o = resolveColumn(prov, physCol(C)); } catch (e) { o = null; } }
+        const origin = o && o.object && !o.object.embedded ? `${o.object.id}#${lc(o.column)}` : null;
+        return { C, o, origin, norm: normCol(C.name) };
+      });
+      const inst = { i: E.tables.length, P, pi, T, prov, cols, norm: normEntity(T.name),
+        primary: prov.objects.length && !prov.objects[0].embedded ? prov.objects[0].id : null,
+        names: new Set(cols.map(c => c.norm)), phys: new Set(cols.map(c => c.origin).filter(Boolean)) };
+      E.tables.push(inst);
+      const sys = prov.system;
+      if (sys) { const sk = `${sys.kind}|${sys.server}|${sys.kind === "File" ? "" : sys.database}`; inst.sysKey = sk;
+        if (!E.systems.has(sk)) E.systems.set(sk, { kind: "system", key: "sys:" + sk, name: sys.kind === "File" ? (sys.format || "File") + " files" : `${sys.label || sys.kind}${sys.server ? " · " + sys.server : ""}${sys.database ? " / " + sys.database : ""}`, sys, objects: new Set(), tables: [] });
+        E.systems.get(sk).tables.push(inst); }
+      for (const ob of prov.objects) { if (ob.embedded) continue;
+        if (!E.objects.has(ob.id)) E.objects.set(ob.id, { kind: "object", key: "obj:" + ob.id, name: ob.label, id: ob.id, sysKey: inst.sysKey, tables: [] });
+        E.objects.get(ob.id).tables.push(inst); if (inst.sysKey) E.systems.get(inst.sysKey).objects.add(ob.id); }
+    }
+    S.pi = prevS;
+  });
+  // 2. Cluster table instances into entities
+  const N = E.tables.length, U = uf(N);
+  for (let a = 0; a < N; a++) for (let b = a + 1; b < N; b++) {
+    const A = E.tables[a], B = E.tables[b];
+    if (A.primary && A.primary === B.primary) { U.u(a, b); continue; }
+    const sameName = A.norm && A.norm === B.norm, colJ = jac(A.names, B.names), physJ = jac(A.phys, B.phys);
+    if (physJ >= 0.5 || (sameName && colJ >= 0.3) || (colJ >= 0.7 && nameSim(A.norm, B.norm) >= 0.5)) U.u(a, b);
+  }
+  const groups = new Map();
+  E.tables.forEach(t => { const r = U.f(t.i); (groups.get(r) || groups.set(r, []).get(r)).push(t); });
+  let ei = 0;
+  for (const members of [...groups.values()].sort((x, y) => new Set(y.map(m => m.pi)).size - new Set(x.map(m => m.pi)).size || x[0].T.name.localeCompare(y[0].T.name))) {
+    const nameCount = new Map(); members.forEach(m => nameCount.set(m.T.name, (nameCount.get(m.T.name) || 0) + 1));
+    const name = [...nameCount.entries()].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0][0];
+    const kinds = {}; members.forEach(m => kinds[m.T.tkind] = (kinds[m.T.tkind] || 0) + 1);
+    const ent = { kind: "entity", key: "ent:" + (ei++), name, members, names: [...nameCount.keys()], tkind: Object.entries(kinds).sort((a, b) => b[1] - a[1])[0][0],
+      reports: new Set(members.map(m => m.pi)), objects: new Map(), colGroups: [] };
+    ent.meta = TKIND[ent.tkind] || TKIND.table;
+    for (const m of members) { m.entity = ent; for (const ob of m.prov.objects) if (!ob.embedded) ent.objects.set(ob.id, ob.label); }
+    // 3. Column groups inside the entity: same physical origin OR same normalised name
+    const all = members.flatMap(m => m.cols.map(c => ({ ...c, m })));
+    const CU = uf(all.length), byOrigin = new Map(), byNorm = new Map();
+    all.forEach((c, k) => {
+      if (c.origin) { if (byOrigin.has(c.origin)) CU.u(byOrigin.get(c.origin), k); else byOrigin.set(c.origin, k); }
+      if (byNorm.has(c.norm)) CU.u(byNorm.get(c.norm), k); else byNorm.set(c.norm, k);
+    });
+    const cg = new Map(); all.forEach((c, k) => { const r = CU.f(k); (cg.get(r) || cg.set(r, []).get(r)).push(c); });
+    for (const list of cg.values()) {
+      const nm = new Map(); list.forEach(c => nm.set(c.C.name, (nm.get(c.C.name) || 0) + 1));
+      const g = { kind: "colgroup", key: `cg:${ent.key}:${ent.colGroups.length}`, entity: ent, name: [...nm.entries()].sort((a, b) => b[1] - a[1])[0][0], names: [...nm.keys()], cols: list,
+        origins: [...new Set(list.map(c => c.origin).filter(Boolean))], originLabels: [...new Set(list.filter(c => c.origin).map(c => `${c.o.object.label}.${c.o.column}`))], derived: list.filter(c => c.o && c.o.derived).map(c => c.o.expr), calc: list.filter(c => c.C.ctype === "calculated").length,
+        presence: new Set(list.map(c => c.m.i)).size };
+      for (const c of list) c.C._cg = g;
+      ent.colGroups.push(g); E.objs.set(g.key, g);
+    }
+    ent.colGroups.sort((a, b) => b.presence - a.presence || a.name.localeCompare(b.name));
+    E.entities.push(ent); E.objs.set(ent.key, ent);
+  }
+  for (const t of E.tables) t.T._ent = t.entity;
+  const byEntName = new Map(); for (const e of E.entities) (byEntName.get(lc(e.name)) || byEntName.set(lc(e.name), []).get(lc(e.name))).push(e);
+  for (const list of byEntName.values()) if (list.length > 1) for (const e of list) { const src = [...e.objects.values()][0]; e.qualifier = src ? src.split(" › ")[0].slice(0, 40) : (e.members[0].prov.calc ? "DAX" : e.members[0].prov.embedded ? "embedded data" : projLabel(e.members[0].P)); e.display = `${e.name} · ${e.qualifier}`; }
+  for (const e of E.entities) e.display ||= e.name;
+  // 4. Measure signatures (references resolved to entity columns, measures inlined)
+  let direct = false;
+  const sigOf = (P, X, depth = 0, stack = new Set()) => {
+    if (!direct && X._sig && depth === 0) return X._sig;
+    if (!X.expression) return "";
+    if (stack.has(X.key) || depth > 6) return `{m:${normCol(X.name)}}`;
+    stack.add(X.key);
+    const a = P.parsed.get(X.key + "|expression") || daxAnalyse(X.expression, P.model, X.table, "measure");
+    const refAt = new Map(a.refs.map(r => [r.toks[0], r]));
+    const out = [];
+    for (let k = 0; k < a.toks.length; k++) {
+      const r = refAt.get(k);
+      if (r) {
+        k = r.toks[r.toks.length - 1];
+        const o = r.key && P.objs.get(r.key);
+        if (!o) out.push(`{?${normCol(r.label || "")}}`);
+        else if (o.kind === "column") out.push(o._cg ? `{c:${o._cg.key}}` : `{c:${normEntity(o.table.name)}.${normCol(o.name)}}`);
+        else if (o.kind === "measure") out.push(direct ? `{m:${normCol(o.name)}}` : `(${sigOf(P, o, depth + 1, stack)})`);
+        else if (o.kind === "table") out.push(o._ent ? `{t:${o._ent.key}}` : `{t:${normEntity(o.name)}}`);
+        else out.push(`{${o.kind}:${normCol(objName(o))}}`);
+        continue;
+      }
+      const t = a.toks[k];
+      if (t.t === "ws" || t.t === "cmt") continue;
+      out.push(t.t === "word" ? t.v.toUpperCase() : t.t === "num" ? String(+t.v) : t.v);
+    }
+    stack.delete(X.key);
+    const s = out.join(" ");
+    if (depth === 0 && !direct) X._sig = s;
+    return s;
+  };
+  const directSig = (P, X) => { direct = true; const s = sigOf(P, X); direct = false; return s; };
+  const ms = [];
+  projects.forEach((P, pi) => { for (const T of P.model.tables) for (const X of T.measures) if (X.expression) ms.push({ P, pi, X, sig: sigOf(P, X), norm: normCol(X.name) }); });
+  ms.forEach(m => { m.h = fnv(m.sig); m.direct = directSig(m.P, m.X); m.constant = !/\{[ctm?]:/.test(m.sig) && !/\b[A-Z][A-Z0-9.]* \(/.test(m.sig); });
+  const MU = uf(ms.length), bySig = new Map(), byNm = new Map();
+  ms.forEach((m, k) => { if (bySig.has(m.h)) MU.u(bySig.get(m.h), k); else bySig.set(m.h, k); if (m.norm.length > 2) { if (byNm.has(m.norm)) MU.u(byNm.get(m.norm), k); else byNm.set(m.norm, k); } });
+  const cgs = new Map(); ms.forEach((m, k) => { const r = MU.f(k); (cgs.get(r) || cgs.set(r, []).get(r)).push(m); });
+  let ci = 0;
+  for (const list of cgs.values()) {
+    const reports = new Set(list.map(m => m.pi));
+    const nm = new Map(); list.forEach(m => nm.set(m.X.name, (nm.get(m.X.name) || 0) + 1));
+    const variants = new Map(); list.forEach(m => (variants.get(m.h) || variants.set(m.h, []).get(m.h)).push(m));
+    const vlist = [...variants.values()].sort((a, b) => b.length - a.length).map((mm, k) => ({ n: k + 1, members: mm, sig: mm[0].sig, names: [...new Set(mm.map(m => m.X.name))], reports: new Set(mm.map(m => m.pi)) }));
+    const con = { kind: "concept", key: "con:" + (ci++), name: [...nm.entries()].sort((a, b) => b[1] - a[1])[0][0], names: [...nm.keys()], members: list, reports, variants: vlist };
+    con.status = reports.size < 2 && vlist.length < 2 ? "single" : vlist.length === 1 ? (con.names.length > 1 ? "synonyms" : "consistent") : "conflict";
+    con.constant = list.every(m => m.constant);
+    // Why do variants differ? Same top-level formula ⇒ the difference is in referenced measures.
+    if (vlist.length > 1) {
+      const directs = new Set(list.map(m => m.direct));
+      if (directs.size === 1) {
+        const refd = new Map();
+        for (const v of vlist) for (const m of v.members) for (const r of (m.P.parsed.get(m.X.key + "|expression") || { refs: [] }).refs) { const o = r.key && m.P.objs.get(r.key); if (o && o.kind === "measure") { const k = normCol(o.name); (refd.get(k) || refd.set(k, { name: o.name, sigs: new Set() }).get(k)).sigs.add(o._sig || ""); } }
+        con.why = { kind: "upstream", measures: [...refd.values()].filter(x => x.sigs.size > 1).map(x => x.name) };
+      } else con.why = { kind: "formula" };
+      for (const v of vlist) v.direct = v.members[0].direct;
+    }
+    con.entities = new Set(list.map(m => m.X.table._ent).filter(Boolean));
+    // home entity: entity whose columns the measure aggregates most
+    const cnt = new Map(); for (const m of list) for (const mt of m.sig.matchAll(/\{c:cg:(ent:\d+):\d+\}/g)) cnt.set(mt[1], (cnt.get(mt[1]) || 0) + 1);
+    const top = [...cnt.entries()].sort((a, b) => b[1] - a[1])[0];
+    con.entity = top ? E.objs.get(top[0]) : [...con.entities][0] || null;
+    E.concepts.push(con); E.objs.set(con.key, con);
+  }
+  E.concepts.sort((a, b) => b.reports.size - a.reports.size || b.members.length - a.members.length || a.name.localeCompare(b.name));
+  for (const s of E.systems.values()) E.objs.set(s.key, s);
+  for (const o of E.objects.values()) { E.objs.set(o.key, o); o.entities = new Set(o.tables.map(t => t.entity)); }
+  projects.forEach((P, pi) => E.objs.set("rep:" + pi, { kind: "reportproj", key: "rep:" + pi, name: projLabel(P), P, pi }));
+  // Relationships between entities (aggregated across reports)
+  E.links = new Map();
+  for (const t of E.tables) for (const r of t.P.model.rels) {
+    if (lc(r.fromTable) !== lc(t.T.name) || !r.active) continue;
+    const other = E.tables.find(x => x.P === t.P && lc(x.T.name) === lc(r.toTable)); if (!other || other.entity === t.entity) continue;
+    const k = t.entity.key + ">" + other.entity.key; const l = E.links.get(k) || { from: t.entity, to: other.entity, reports: new Set(), via: new Set() };
+    l.reports.add(t.pi); l.via.add(`${r.fromColumn} → ${r.toColumn}`); E.links.set(k, l);
+  }
+  return E;
+}
+
+/* =====================================================================
+   Estate UI: Entities, Semantics, Provenance
+   ===================================================================== */
+const EST = { showSingles: false, showConstants: false, provAll: false };
+const est = () => S.estateIdx;
+const repLink = (pi, key, text) => `<a class="lnk" data-pk="${pi}|${esc(key)}">${esc(text)}</a>`;
+const estLnk = (o, text) => `<a class="lnk" data-key="${esc(o.key)}">${esc(text || o.display || o.name)}</a>`;
+const STAT_PILL = { consistent: ["Consistent", "ok"], synonyms: ["Synonyms", "info"], conflict: ["Conflicting", "bad"], single: ["One report", ""] };
+function enterEstate() {
+  if (!S.estateIdx || S.estateIdx.projects !== S.projects || S.estateIdx.n !== S.projects.length) { S.estateIdx = buildEstate(S.projects); S.estateIdx.n = S.projects.length; }
+  S.estate = true; S.pi = -1; $("#projSel").value = "estate";
+  document.title = `Estate (${S.projects.length} reports) – Power BI Visualiser`;
+  S.view = ["entities", "semantics", "provenance"].includes(S.view) ? S.view : "entities"; S.sel = null; S.estFocus = null;
+  renderSide(); renderView(true); renderDetails();
+}
+function renderEstateView(doFit) {
+  const E = est(), panel = S.view !== "provenance";
+  document.querySelectorAll(".tab").forEach(b => { b.hidden = !b.classList.contains("est"); b.classList.toggle("on", b.dataset.tab === S.view); });
+  $("#dbx").hidden = !panel; $("#zoom").style.display = $("#legend").style.display = panel ? "none" : ""; $("#exportBtn").disabled = panel;
+  let h = "";
+  if (S.view === "semantics") h = `<label class="chk"><input type="checkbox" data-est="showSingles"${EST.showSingles ? " checked" : ""}> Include single-report measures</label> <label class="chk"><input type="checkbox" data-est="showConstants"${EST.showConstants ? " checked" : ""}> Include constants</label>`;
+  if (S.view === "provenance") h = `<label class="chk"><input type="checkbox" data-est="provAll"${EST.provAll ? " checked" : ""}> Whole estate</label>${S.estFocus && E.objs.get(S.estFocus) ? ` <span class="muted" style="font-size:12px">Provenance of <b>${esc(E.objs.get(S.estFocus).display || E.objs.get(S.estFocus).name)}</b></span>` : ""}`;
+  $("#tabOpts").innerHTML = h;
+  if (panel) { $("#stageMsg").hidden = true; $("#dbx").innerHTML = S.view === "entities" ? estEntitiesHtml(E) : estSemanticsHtml(E); return; }
+  boxes = new Map();
+  const out = [`<defs><style>${SVG_STYLE}</style>${MARKERS}</defs>`];
+  const r = drawProvenance(E, out);
+  vp.innerHTML = out.join(""); S.size = { w: r.w, h: r.h };
+  $("#stageMsg").hidden = !r.msg; $("#stageMsg").innerHTML = esc(r.msg || "").replace(/\n/g, "<br>"); $("#stageMsg").style.alignItems = r.empty ? "center" : "flex-end";
+  $("#legend").innerHTML = `<span><span class="sw" style="background:#8a6a1f"></span>Source system</span><span><span class="sw" style="background:#5c6bc0"></span>Physical object</span><span><span class="sw" style="background:#0f8a8a"></span>Entity</span><span><span class="sw" style="background:#1f2933"></span>Report</span><span class="muted">Double-click to focus</span>`;
+  applySel();
+  if (doFit) { fitView(); if (S.T.k < 0.6 && S.estFocus && boxes.has(S.estFocus)) { const b = boxes.get(S.estFocus), rc = svg.getBoundingClientRect(); S.T.k = 0.6; S.T.x = rc.width / 2 - (b.x + b.w / 2) * S.T.k; S.T.y = rc.height / 2 - (b.y + b.h / 2) * S.T.k; applyT(); } } else applyT();
+}
+function estTiles(E) {
+  const st = (v, l, c = "") => `<div class="stat"><b style="${c}">${fmtNum(v)}</b><span>${esc(l)}</span></div>`;
+  const shared = E.concepts.filter(c => c.reports.size > 1 && !c.constant);
+  return `<div>${st(E.projects.length, "reports")}${st(E.tables.length, "tables")}${st(E.entities.length, "entities")}${st(E.entities.filter(e => e.reports.size > 1).length, "shared entities")}${st(E.objects.size, "physical objects")}${st(E.systems.size, "source systems")}` +
+    `${st(shared.filter(c => c.status === "consistent").length, "consistent measures", "color:var(--ok)")}${st(shared.filter(c => c.status === "synonyms").length, "synonym groups", "color:var(--accent)")}${st(shared.filter(c => c.status === "conflict").length, "conflicting measures", "color:var(--fail)")}</div>`;
+}
+function estEntitiesHtml(E) {
+  const inferred = E.projects.filter(P => P.model.inferred).length;
+  let h = `<div class="dbx-wrap"><h2>Entities across ${E.projects.length} reports</h2>
+    <p class="muted">Tables from every report, grouped into business entities. Tables are matched first on the physical object they read from (database table, SQL query source or file sheet), then on shared physical columns, then on similar names and columns. Click an entity for its columns, provenance and the reports that use it.</p>
+    ${inferred ? `<div class="banner">${plural(inferred, "report")} only have a model inferred from report fields (a .pbix opened without pbixray), so their tables have no source information. Run <code>pbi2html.py</code> on the folder for full provenance.</div>` : ""}${estTiles(E)}`;
+  const rows = E.entities.map(e => {
+    const objs = [...e.objects.values()];
+    const core = e.colGroups.filter(g => g.presence >= Math.max(2, e.members.length / 2)).length;
+    const flags = [e.names.length > 1 ? pill(`${e.names.length} names`, "info") : "", e.members.some(m => m.prov.calc) ? pill("DAX table") : "", e.members.some(m => m.prov.embedded) ? pill("embedded data", "warn") : "", objs.length > 1 ? pill(`${objs.length} sources`, "warn") : ""].join("");
+    return `<tr><td><span class="tb" style="background:${e.meta.color};margin-right:6px">${esc(e.meta.badge)}</span>${estLnk(e)}${e.names.length > 1 ? `<div class="muted" style="font-size:11.5px">${esc(e.names.join(", "))}</div>` : ""}</td><td class="r">${e.reports.size}</td>` +
+      `<td>${objs.length ? esc(objs.slice(0, 2).join("; ")) + (objs.length > 2 ? ` <span class="muted">+${objs.length - 2}</span>` : "") : `<span class="muted">${esc(e.members[0].prov.label)}</span>`}</td><td class="r">${core}/${e.colGroups.length}</td><td>${flags}</td></tr>`;
+  });
+  h += `<h3>Entities</h3><div class="sec" style="padding:4px 12px 10px"><table class="grid est"><tr><th>Entity</th><th class="r">Reports</th><th>Physical source</th><th class="r" title="Columns present in at least half the tables / all distinct columns">Core cols</th><th>Notes</th></tr>${rows.join("")}</table></div></div>`;
+  return h;
+}
+function estSemanticsHtml(E) {
+  const list = E.concepts.filter(c => (EST.showSingles || c.reports.size > 1 || c.status === "conflict") && (EST.showConstants || !c.constant));
+  const sect = (title, items, help) => items.length ? `<h3>${esc(title)} (${items.length})</h3><p class="muted" style="margin-top:-2px">${help}</p><div class="sec" style="padding:4px 12px 10px"><table class="grid est"><tr><th>Measure</th><th class="r">Reports</th><th class="r">Definitions</th><th>Names used</th><th>Entity</th></tr>${items.map(c =>
+    `<tr><td>${estLnk(c)} ${pill(...STAT_PILL[c.status])}</td><td class="r">${c.reports.size}</td><td class="r">${c.variants.length}</td><td>${esc(c.names.slice(0, 4).join(", "))}${c.names.length > 4 ? ` <span class="muted">+${c.names.length - 4}</span>` : ""}</td><td>${c.entity ? estLnk(c.entity) : ""}</td></tr>`).join("")}</table></div>` : "";
+  let h = `<div class="dbx-wrap"><h2>Common semantics</h2>
+    <p class="muted">Measures are compared by what they compute, not just by name. Each DAX expression is rewritten so column references point at the entity column they resolve to, which is traced through Power Query renames and SQL aliases to the physical source column, and referenced measures are expanded inline. Identical logic then matches across reports whatever the names are.</p>${estTiles(E)}`;
+  h += sect("Conflicting definitions", list.filter(c => c.status === "conflict"), "Same business name, different logic. These are the ones to agree on before building a shared semantic layer.");
+  h += sect("Synonyms", list.filter(c => c.status === "synonyms"), "Same logic under different names. Pick one name and keep the others as synonyms (e.g. in Genie instructions).");
+  h += sect("Consistent across reports", list.filter(c => c.status === "consistent"), "Identical logic and name in every report. Safe to standardise as-is.");
+  if (EST.showSingles) h += sect("Only in one report", list.filter(c => c.status === "single"), "Defined once. Candidates for review rather than standardisation.");
+  // Column synonyms: one physical column, many names
+  const colSyn = E.entities.flatMap(e => e.colGroups.filter(g => g.names.length > 1 && g.origins.length).map(g => g));
+  if (colSyn.length) h += `<h3>Column synonyms (${colSyn.length})</h3><p class="muted" style="margin-top:-2px">One physical column surfaced under different names in different reports.</p><div class="sec" style="padding:4px 12px 10px"><table class="grid est"><tr><th>Entity</th><th>Names</th><th>Physical column</th></tr>${colSyn.slice(0, 300).map(g =>
+    `<tr><td>${estLnk(g.entity)}</td><td>${esc(g.names.join(" = "))}</td><td><code>${esc(g.originLabels[0])}</code></td></tr>`).join("")}</table></div>`;
+  return h + "</div>";
+}
+function drawProvenance(E, out) {
+  // nodes: system → object → entity → report
+  const nodes = new Map(), edges = new Set();
+  const addN = (key, o, kind) => { if (!nodes.has(key)) nodes.set(key, { key, o, kind }); };
+  const addE = (a, b) => edges.add(a + "\u0002" + b);
+  const focus = S.estFocus && E.objs.get(S.estFocus);
+  let ents;
+  if (focus && !EST.provAll) {
+    if (focus.kind === "entity") ents = [focus];
+    else if (focus.kind === "object") ents = [...focus.entities];
+    else if (focus.kind === "system") ents = [...new Set(focus.tables.map(t => t.entity))];
+    else if (focus.kind === "reportproj") ents = E.entities.filter(e => e.reports.has(focus.pi));
+    else if (focus.kind === "concept") ents = focus.entity ? [focus.entity] : [];
+    else ents = [];
+  } else ents = EST.provAll ? E.entities : E.entities.filter(e => e.reports.size > 1).slice(0, 12);
+  for (const e of ents) {
+    addN(e.key, e, "entity");
+    for (const m of e.members) {
+      const rk = "rep:" + m.pi; addN(rk, E.objs.get(rk), "report"); addE(e.key, rk);
+      const obs = m.prov.objects.filter(o => !o.embedded);
+      if (!obs.length) { const k = `src:${m.prov.calc ? "dax" : m.prov.embedded ? "emb" : "unk"}`; addN(k, { key: k, name: m.prov.calc ? "DAX calculated" : m.prov.embedded ? "Embedded data" : "Unknown source" }, "system"); addE(k, e.key); continue; }
+      for (const ob of obs) {
+        const ok = "obj:" + ob.id; addN(ok, E.objects.get(ob.id), "object"); addE(ok, e.key);
+        if (m.sysKey) { const sk = "sys:" + m.sysKey; addN(sk, E.systems.get(m.sysKey), "system"); addE(sk, ok); }
+      }
+    }
+  }
+  if (!nodes.size) return { w: 0, h: 0, empty: true, msg: "Select an entity, report or source to see its provenance." };
+  const items = [...nodes.keys()].map(k => ({ id: k, w: LN_H, h: LN_W }));
+  const L = layered(items, [...edges].map(x => { const [a, b] = x.split("\u0002"); return { from: a, to: b, data: { a, b } }; }), { rankSep: 80, nodeSep: 12 });
+  S.provEdges = [...edges].map(x => x.split("\u0002"));
+  for (const e of L.edges) out.push(`<g class="edge down" data-a="${esc(e.data.a)}" data-b="${esc(e.data.b)}"><path class="ln" d="${edgePathH(e.points.map(p => ({ x: p.y, y: p.x })))}" marker-end="url(#ar-ln)"/></g>`);
+  const META = { system: { badge: "SYS", color: "#8a6a1f" }, object: { badge: "OBJ", color: "#5c6bc0" }, entity: null, report: { badge: "RPT", color: "#1f2933" } };
+  for (const it of L.items) {
+    const p0 = L.pos.get(it.id), p = { x: p0.y, y: p0.x, w: p0.h, h: p0.w }, n = nodes.get(it.id), o = n.o || {};
+    boxes.set(it.id, p);
+    const meta = n.kind === "entity" ? o.meta : META[n.kind];
+    const title = n.kind === "entity" ? o.display : o.name || it.id;
+    const sub = n.kind === "entity" ? `${plural(o.reports.size, "report")} · ${plural(o.colGroups.length, "column")}` : n.kind === "object" ? (E.systems.get(o.sysKey) || {}).name || "" : n.kind === "report" ? plural(E.entities.filter(e => e.reports.has(o.pi)).length, "entity", "entities") : n.kind === "system" && o.objects ? plural(o.objects.size, "object") : "";
+    out.push(`<g class="node${it.id === S.estFocus ? " root" : ""}" data-key="${esc(it.id)}" data-name="${esc(lc(title))}" transform="translate(${p.x},${p.y})"><title>${esc(title)}\n${esc(sub)}</title><rect class="box" width="${p.w}" height="${p.h}" rx="8"/>` +
+      badgeSVG(10, p.h / 2 - 11, 36, 22, meta.badge, meta.color, meta.badge.length > 3 ? 8.5 : 9.5) + `<text x="54" y="${p.h / 2 - 2}" class="nm">${esc(fit(title, p.w - 62, 12.5))}</text><text x="54" y="${p.h / 2 + 12}" class="st">${esc(fit(sub, p.w - 62, 10.5))}</text></g>`);
+  }
+  return { w: L.h, h: L.w, msg: !focus && !EST.provAll ? "Showing the 12 most shared entities. Select an entity, source or report, or tick “Whole estate”." : "" };
+}
+/** Nodes/edges on the path through `key` in the drawn provenance graph (sources ← … ← key → … → reports). */
+function provPath(key) {
+  const E = est(), o = E.objs.get(key);
+  let root = key;
+  if (o && o.kind === "concept") root = o.entity ? o.entity.key : null;      // measures/columns live on their entity node
+  if (o && o.kind === "colgroup") root = o.entity.key;
+  if (!root || !boxes.has(root)) return null;
+  const fwd = new Map(), back = new Map();
+  for (const [a, b] of S.provEdges || []) { (fwd.get(a) || fwd.set(a, []).get(a)).push(b); (back.get(b) || back.set(b, []).get(b)).push(a); }
+  const nodes = new Set([root]), edges = new Set();
+  const walk = (start, G, dir) => { const q = [start]; const seen = new Set([start]);
+    while (q.length) { const k = q.shift(); for (const n of G.get(k) || []) { edges.add(dir ? k + "\u0002" + n : n + "\u0002" + k); nodes.add(n); if (!seen.has(n)) { seen.add(n); q.push(n); } } } };
+  walk(root, back, false); walk(root, fwd, true);
+  return { root, nodes, edges };
+}
+function renderEstateSide() {
+  const E = est(); let h = "";
+  h += `<ul class="tree root" style="padding:6px 0">${ti("estate", { badge: "ALL", color: "#c99700" }, `Estate · ${E.projects.length} reports`, { title: "Estate overview" })}</ul>`;
+  h += group("e-ent", "Entities", E.entities.length, E.entities.map(e => ti(e.key, e.meta, e.display, { extra: e.reports.size, title: `${e.meta.label} in ${plural(e.reports.size, "report")}` })).join(""));
+  const shared = E.concepts.filter(c => c.reports.size > 1 && !c.constant);
+  h += group("e-con", "Shared measures", shared.length, shared.map(c => ti(c.key, { badge: c.status === "conflict" ? "≠" : c.status === "synonyms" ? "≈" : "=", color: c.status === "conflict" ? "#d13438" : c.status === "synonyms" ? "#2b6cd4" : "#2e9e44" }, c.name, { extra: c.reports.size, title: STAT_PILL[c.status][0] })).join(""), { open: false });
+  h += group("e-sys", "Source systems", E.systems.size, [...E.systems.values()].sort((a, b) => b.tables.length - a.tables.length).map(sy => ti(sy.key, { badge: "SYS", color: "#8a6a1f" }, sy.name, { extra: sy.objects.size, kids: [...sy.objects].map(id => E.objects.get(id)).map(ob => ti(ob.key, { badge: "OBJ", color: "#5c6bc0" }, ob.name, { extra: ob.entities.size })).join("") })).join(""), { open: false });
+  h += group("e-rep", "Reports", E.projects.length, E.projects.map((P, pi) => ti("rep:" + pi, OMETA.report, projLabel(P), { extra: E.entities.filter(e => e.reports.has(pi)).length, cls: P.model.inferred ? "hid" : "", title: P.model.inferred ? "Model inferred from report fields" : "" })).join(""));
+  $("#side").innerHTML = h; applySel(); applySearch(true);
+}
+function estateDetails(k) {
+  const E = est(), o = k && E.objs.get(k);
+  if (!k || k === "estate") return estOverview(E);
+  if (k === "search") return estSearch(E, $("#search").value.trim());
+  if (!o) return `<div class="empty">Select an entity, measure or source.</div>`;
+  if (o.kind === "entity") return estEntity(E, o);
+  if (o.kind === "concept") return estConcept(E, o);
+  if (o.kind === "colgroup") return estColGroup(E, o);
+  if (o.kind === "system" || o.kind === "object") return estSource(E, o);
+  if (o.kind === "reportproj") return estReport(E, o);
+  return "";
+}
+const focusBtn = k => `<button class="btn small" data-act="estfocus" data-arg="${esc(k)}">Show provenance</button>`;
+function estOverview(E) {
+  let h = head({ badge: "ALL", color: "#c99700" }, "Estate", `${E.projects.length} reports`) + `<div class="secb" style="padding-top:12px">${estTiles(E)}</div>`;
+  const conf = E.concepts.filter(c => c.status === "conflict" && !c.constant).slice(0, 12);
+  if (conf.length) h += sec("Top conflicting measures", `<ul class="links">${conf.map(c => `<li>${estLnk(c)} <span class="muted">${c.variants.length} definitions in ${plural(c.reports.size, "report")}</span></li>`).join("")}</ul>`);
+  h += sec("Most shared entities", `<ul class="links">${E.entities.slice(0, 15).map(e => `<li>${estLnk(e)} <span class="muted">${plural(e.reports.size, "report")}</span></li>`).join("")}</ul>`);
+  h += sec("Source systems", `<ul class="links">${[...E.systems.values()].map(sy => `<li>${estLnk(sy)} <span class="muted">${plural(sy.objects.size, "object")}</span></li>`).join("")}</ul>`);
+  return h;
+}
+function estEntity(E, e) {
+  let h = head(e.meta, e.display, `Entity · ${e.meta.label} · ${plural(e.reports.size, "report")}`);
+  h += `<div class="actions">${focusBtn(e.key)}</div>`;
+  const objs = [...e.objects.entries()];
+  h += sec("Physical sources", objs.length ? `<ul class="links">${objs.map(([id, label]) => `<li>${estLnk(E.objects.get(id), label)} <span class="muted">${esc((E.systems.get(E.objects.get(id).sysKey) || {}).name || "")}</span></li>`).join("")}</ul>` : `<span class="muted">${esc(e.members[0].prov.label)}</span>`, { n: objs.length });
+  h += sec("In reports", grid(["Report", "Table", "Source", ">Cols"], e.members.map(m => [repLink(m.pi, "model", projLabel(m.P)), repLink(m.pi, m.T.key, m.T.name), esc(m.prov.label.slice(0, 60)), m.T.columns.length])), { n: e.members.length });
+  const nm = e.members.length;
+  h += sec("Columns", grid(["Column", ">In", "Origin"], e.colGroups.map(g => [`${estLnk(g, g.name)}${g.names.length > 1 ? `<div class="muted" style="font-size:11.5px">also: ${esc(g.names.filter(x => x !== g.name).join(", "))}</div>` : ""}`,
+    `${g.presence}/${nm}`, g.origins.length ? `<code style="font-size:11px">${esc(g.originLabels[0])}</code>${g.originLabels.length > 1 ? ` <span class="muted">+${g.originLabels.length - 1}</span>` : ""}` : g.calc ? `<span class="muted">DAX calculated</span>` : g.derived.length ? `<span class="muted">${esc(g.derived[0].slice(0, 50))}</span>` : `<span class="muted">unresolved</span>`])), { n: e.colGroups.length });
+  const rel = [...E.links.values()].filter(l => l.from === e || l.to === e);
+  if (rel.length) h += sec("Related entities", `<ul class="links">${rel.map(l => `<li>${l.from === e ? "→ " + estLnk(l.to) : "← " + estLnk(l.from)} <span class="muted">${esc([...l.via].slice(0, 2).join("; "))} · ${plural(l.reports.size, "report")}</span></li>`).join("")}</ul>`, { n: rel.length });
+  const cons = E.concepts.filter(c => c.entity === e && !c.constant);
+  if (cons.length) h += sec("Measures over this entity", `<ul class="links">${cons.map(c => `<li>${estLnk(c)} ${pill(...STAT_PILL[c.status])}</li>`).join("")}</ul>`, { n: cons.length });
+  return h;
+}
+function estColGroup(E, g) {
+  let h = head({ badge: "COL", color: "#64748b" }, g.name, `Column of ${g.entity.display}`);
+  h += sec("Names used", esc(g.names.join(", ")));
+  h += sec("Physical origin", g.origins.length ? `<ul class="links">${g.originLabels.map(o => `<li><code>${esc(o)}</code></li>`).join("")}</ul>` : `<span class="muted">${g.calc ? "DAX calculated column" : g.derived.length ? esc(g.derived[0]) : "Not resolved"}</span>`);
+  h += sec("In reports", grid(["Report", "Column", "Lineage"], g.cols.map(c => [esc(projLabel(c.m.P)), repLink(c.m.pi, c.C.key, `${c.m.T.name}[${c.C.name}]`), esc(c.C.ctype === "calculated" ? "DAX: " + c.C.expression.slice(0, 60) : c.o ? (c.o.path || []).join(" · ") || (c.o.derived ? c.o.expr : "same name") : "")])), { n: g.cols.length });
+  return h;
+}
+function estConcept(E, c) {
+  let h = head({ badge: c.status === "conflict" ? "≠" : c.status === "synonyms" ? "≈" : "=", color: c.status === "conflict" ? "#d13438" : c.status === "synonyms" ? "#2b6cd4" : "#2e9e44" }, c.name, `${STAT_PILL[c.status][0]} · ${plural(c.variants.length, "definition")} in ${plural(c.reports.size, "report")}`);
+  if (c.why) h += `<div class="desc">${c.why.kind === "upstream" ? `Every report uses the same formula, but the measures it references are defined differently${c.why.measures.length ? ": " + esc(c.why.measures.join(", ")) : ""}.` : "The formulas themselves differ between reports."}</div>`;
+  if (c.names.length > 1) h += sec("Names used", esc(c.names.join(", ")));
+  if (c.entity) h += `<div class="actions">${focusBtn(c.entity.key)} <span class="muted" style="font-size:12px;align-self:center">Mostly aggregates ${estLnk(c.entity)}</span></div>`;
+  for (const v of c.variants) {
+    const m0 = v.members[0], P = m0.P;
+    const t = (() => { try { const r = dbxPlan(P).result.get(m0.X.key); return r && r.status !== "manual" ? r.sql : null; } catch (e) { return null; } })();
+    h += sec(`Definition ${v.n} · ${plural(v.reports.size, "report")}${v.names.length > 1 || v.names[0] !== c.name ? " · as " + v.names.join(", ") : ""}`,
+      code(P, m0.X.expression, "dax", m0.X) + (t ? `<div class="muted" style="margin:6px 0 2px;font-size:11.5px">Databricks SQL (from ${esc(projLabel(P))})</div><pre class="code">${esc(t)}</pre>` : "") +
+      `<ul class="links" style="margin-top:6px">${v.members.map(m => `<li>${repLink(m.pi, m.X.key, m.X.name)} <span class="muted">${esc(projLabel(m.P))} · ${esc(m.X.table.name)}</span></li>`).join("")}</ul>`, { open: c.variants.length <= 4 || v.n <= 2 });
+  }
+  return h;
+}
+function estSource(E, o) {
+  const isSys = o.kind === "system";
+  let h = head({ badge: isSys ? "SYS" : "OBJ", color: isSys ? "#8a6a1f" : "#5c6bc0" }, o.name, isSys ? "Source system" : `Physical object · ${(E.systems.get(o.sysKey) || {}).name || ""}`);
+  h += `<div class="actions">${focusBtn(o.key)}</div>`;
+  if (isSys) h += sec("Objects", `<ul class="links">${[...o.objects].map(id => E.objects.get(id)).map(ob => `<li>${estLnk(ob)} <span class="muted">${plural(ob.tables.length, "table")}</span></li>`).join("")}</ul>`, { n: o.objects.size });
+  const ents = [...new Set(o.tables.map(t => t.entity))];
+  h += sec("Feeds entities", `<ul class="links">${ents.map(e => `<li>${estLnk(e)}</li>`).join("")}</ul>`, { n: ents.length });
+  h += sec("Read by", grid(["Report", "Table"], o.tables.map(t => [esc(projLabel(t.P)), repLink(t.pi, t.T.key, t.T.name)])), { n: o.tables.length });
+  const sqls = o.tables.filter(t => t.prov.native).slice(0, 5);
+  if (sqls.length) h += sec("Native SQL", sqls.map(t => `<div class="muted" style="font-size:11.5px;margin-top:6px">${esc(projLabel(t.P))} › ${esc(t.T.name)}</div><pre class="code">${esc(t.prov.native.trim())}</pre>`).join(""), { open: false, n: sqls.length });
+  return h;
+}
+function estReport(E, r) {
+  const ents = E.entities.filter(e => e.reports.has(r.pi));
+  let h = head(OMETA.report, r.name, r.P.model.inferred ? "Report (model inferred)" : "Report");
+  h += `<div class="actions"><button class="btn small" data-pk="${r.pi}|model">Open report</button> ${focusBtn(r.key)}</div>`;
+  h += sec("Entities", `<ul class="links">${ents.map(e => `<li>${estLnk(e)} <span class="muted">shared with ${plural(e.reports.size - 1, "other report")}</span></li>`).join("")}</ul>`, { n: ents.length });
+  const cons = E.concepts.filter(c => c.members.some(m => m.pi === r.pi) && c.reports.size > 1 && !c.constant);
+  h += sec("Shared measures", `<ul class="links">${cons.map(c => `<li>${estLnk(c)} ${pill(...STAT_PILL[c.status])}</li>`).join("")}</ul>`, { n: cons.length });
+  return h;
+}
+function estSearch(E, q) {
+  const ql = lc(q), hits = [...E.objs.values()].filter(o => lc(o.display || o.name).includes(ql) || (o.names && o.names.some(n => lc(n).includes(ql))));
+  return head({ badge: "⌕", color: "#64748b" }, `Search: ${q}`, "Entities, measures, columns, sources") + sec("Matches", `<ul class="links">${hits.slice(0, 200).map(o => `<li>${estLnk(o)} <span class="muted">${esc(o.kind === "colgroup" ? "column of " + o.entity.display : o.kind)}</span></li>`).join("")}</ul>`, { n: hits.length });
 }
 
 /* =====================================================================
@@ -2691,7 +3431,7 @@ async function readInputs(list /* [{file, path}] */) {
     const l = lc(path);
     if (/\.(pbix|pbit)$/.test(l)) {
       const entries = await readZip(file, zipWant);
-      bundles.push({ name: file.name, kind: "zip", files: entries.map(e => ({ path: e.path, text: e.bytes.length ? decodeText(e.bytes) : "", size: e.size })), size: file.size });
+      bundles.push({ name: file.name, path: dirname(path).split("/").slice(1).join("/"), kind: "zip", files: entries.map(e => ({ path: e.path, text: e.bytes.length ? decodeText(e.bytes) : "", size: e.size })), size: file.size });
       continue;
     }
     if (!interesting(path) || file.size > 300e6) continue;
@@ -2777,7 +3517,7 @@ function makeProject(B, mInfo, rInfo, layouts) {
   if (raw && raw.x_pbixray) banners.push(`Semantic model extracted from the .pbix with <b>pbixray</b>${raw.x_pbixray.version ? " " + esc(raw.x_pbixray.version) : ""}. Includes column sizes from VertiPaq.`);
   if (R) { addReportMeasures(M, R); finishReport(R); }
   finishModel(M);
-  const P = { name, model: M, report: R, banners, sourceLabel: source || (M.inferred ? "Inferred from report" : ""), modelSize: raw && raw.x_pbixray && raw.x_pbixray.size };
+  const P = { name, where: B.path || "", model: M, report: R, banners, sourceLabel: source || (M.inferred ? "Inferred from report" : ""), modelSize: raw && raw.x_pbixray && raw.x_pbixray.size };
   analyseProject(P);
   if (!S.opt.layout && M.layouts.length) S.opt.layout = null;
   return P;
@@ -2787,17 +3527,19 @@ function addProjects(list, errors = []) {
   const first = S.projects.length;
   S.projects.push(...list);
   const sel = $("#projSel");
-  sel.innerHTML = S.projects.map((p, i) => `<option value="${i}">${esc(p.name)}${p.report && !p.model.inferred ? " · model + report" : p.report ? " · report" : " · model"}</option>`).join("");
+  const dup = new Map(); S.projects.forEach(p => dup.set(p.name, (dup.get(p.name) || 0) + 1));
+  sel.innerHTML = (S.projects.length > 1 ? `<option value="estate">◆ All ${S.projects.length} reports (estate view)</option>` : "") +
+    S.projects.map((p, i) => `<option value="${i}">${esc(dup.get(p.name) > 1 ? projLabel(p) : p.name)}${p.report && !p.model.inferred ? " · model + report" : p.report ? " · report" : " · model"}</option>`).join("");
   sel.hidden = S.projects.length < 2;
   if (errors.length) { $("#err").textContent = errors.join("\n\n"); if (S.projects.length) alert(errors.join("\n\n")); }
   if (list.length) {
     $("#drop").style.display = "none";
     $("#search").disabled = false; $("#exportBtn").disabled = false;
-    switchProject(first);
+    if (list.length >= 3 || (S.projects.length >= 3 && S.estate)) enterEstate(); else switchProject(first);
   }
 }
 function switchProject(i) {
-  S.pi = i; $("#projSel").value = i;
+  S.estate = false; S.pi = i; $("#projSel").value = i;
   const P = cur();
   document.title = `${P.name} – Power BI Visualiser`;
   S.sel = null; S.lineRoot = null; S.page = P.report && P.report.pages[0] ? P.report.pages[0].name : null;
@@ -2806,7 +3548,7 @@ function switchProject(i) {
   S.view = !P.model.tables.length && P.report ? "report" : "model";
   renderSide(); renderView(true); select("model");
 }
-$("#projSel").onchange = e => switchProject(+e.target.value);
+$("#projSel").onchange = e => { if (e.target.value === "estate") enterEstate(); else { S.estate = false; switchProject(+e.target.value); } };
 
 async function loadInputs(list) {
   document.body.classList.add("busy");
@@ -2852,7 +3594,8 @@ window.addEventListener("drop", async e => {
 window.addEventListener("keydown", e => {
   if ((e.metaKey || e.ctrlKey) && e.key === "o") { e.preventDefault(); fileInput.click(); return; }
   if (/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (!cur()) return;
+  if (!cur() && !S.estate) return;
+  if (S.estate && /^[123]$/.test(e.key)) { setView(["entities", "semantics", "provenance"][+e.key - 1]); return; }
   if (e.key === "/") { e.preventDefault(); $("#search").focus(); $("#search").select(); }
   else if (e.key === "f") fitView();
   else if (e.key === "1") setView("model");
@@ -2868,8 +3611,13 @@ $("#exportBtn").onclick = () => {
   const pad = 30, w = S.size.w + pad * 2, h = S.size.h + pad * 2 + (S.view === "report" ? 24 : 0);
   const clone = vp.cloneNode(true); clone.setAttribute("transform", `translate(${pad},${pad + (S.view === "report" ? 24 : 0)})`);
   clone.querySelectorAll(".sel,.hl,.dn,.dim,.touch,.match,.found").forEach(n => n.classList.remove("sel", "hl", "dn", "dim", "touch", "match", "found"));
-  const s = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="100%" height="100%" fill="#fff"/>${clone.outerHTML}</svg>`;
+  // Internal keys contain U+001F, which is illegal in XML: drop them and strip any other control characters.
+  clone.querySelectorAll("[data-key],[data-name]").forEach(n => { n.removeAttribute("data-key"); n.removeAttribute("data-name"); });
+  const body = new XMLSerializer().serializeToString(clone).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
+  const s = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="100%" height="100%" fill="#fff"/>${body}</svg>`;
+  if (window.__exportTest) return s;
   const a = document.createElement("a");
+  if (S.estate) { a.href = URL.createObjectURL(new Blob([s], { type: "image/svg+xml" })); a.download = "estate - provenance.svg"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); return; }
   const label = S.view === "model" ? "model" : S.view === "lineage" ? "lineage - " + objName(cur().objs.get(S.lineRoot)) : "page - " + ((cur().report.pages.find(p => p.name === S.page) || {}).displayName || "");
   a.href = URL.createObjectURL(new Blob([s], { type: "image/svg+xml" }));
   a.download = `${cur().name} - ${label}.svg`.replace(/[\\/:*?"<>|]/g, "_");
