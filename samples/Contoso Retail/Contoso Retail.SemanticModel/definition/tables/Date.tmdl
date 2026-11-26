@@ -1,0 +1,45 @@
+table Date
+	lineageTag: 0a1b2c3d-0000-0000-0004-000000000001
+	dataCategory: Time
+
+	column Date
+		dataType: dateTime
+		isKey
+		formatString: Long Date
+		lineageTag: 0a1b2c3d-0000-0000-0004-000000000201
+		summarizeBy: none
+		sourceColumn: [Date]
+
+	column Year = YEAR ( 'Date'[Date] )
+		dataType: int64
+		formatString: 0
+		lineageTag: 0a1b2c3d-0000-0000-0004-000000000202
+		summarizeBy: none
+
+	column Month = FORMAT ( 'Date'[Date], "MMM" )
+		dataType: string
+		lineageTag: 0a1b2c3d-0000-0000-0004-000000000203
+		summarizeBy: none
+		sortByColumn: 'Month Number'
+
+	column 'Month Number' = MONTH ( 'Date'[Date] )
+		dataType: int64
+		isHidden
+		lineageTag: 0a1b2c3d-0000-0000-0004-000000000204
+		summarizeBy: none
+
+	hierarchy Calendar
+		lineageTag: 0a1b2c3d-0000-0000-0004-000000000301
+
+		level Year
+			column: Year
+
+		level Month
+			column: Month
+
+		level Date
+			column: Date
+
+	partition Date = calculated
+		mode: import
+		source = CALENDAR ( DATE ( 2020, 1, 1 ), DATE ( 2026, 12, 31 ) )

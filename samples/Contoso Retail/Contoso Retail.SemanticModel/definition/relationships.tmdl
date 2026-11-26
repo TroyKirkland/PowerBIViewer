@@ -1,0 +1,21 @@
+relationship 3a1f0c1e-0001-4c3d-9a1e-6b2f8d000001
+	fromColumn: Sales.ProductKey
+	toColumn: Product.ProductKey
+
+relationship 3a1f0c1e-0001-4c3d-9a1e-6b2f8d000002
+	fromColumn: Sales.CustomerKey
+	toColumn: Customer.CustomerKey
+
+relationship 3a1f0c1e-0001-4c3d-9a1e-6b2f8d000003
+	fromColumn: Sales.StoreKey
+	toColumn: Store.StoreKey
+	crossFilteringBehavior: bothDirections
+
+relationship 3a1f0c1e-0001-4c3d-9a1e-6b2f8d000004
+	fromColumn: Sales.'Order Date'
+	toColumn: Date.Date
+
+relationship 3a1f0c1e-0001-4c3d-9a1e-6b2f8d000005
+	isActive: false
+	fromColumn: Sales.'Ship Date'
+	toColumn: Date.Date

@@ -1,0 +1,144 @@
+/// One row per online order line
+table Sales
+	lineageTag: 0a1b2c3d-0000-0000-0000-000000000001
+
+	measure 'Sales Amount' = SUMX(Sales, Sales[Quantity] * Sales[Net Price])
+		formatString: \$#,0.00;(\$#,0.00);\$#,0.00
+		displayFolder: Core
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000101
+
+	/// Total cost of goods sold
+	measure 'Total Cost' = SUMX(Sales, Sales[Quantity] * Sales[Unit Cost])
+		formatString: \$#,0.00;(\$#,0.00);\$#,0.00
+		displayFolder: Core
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000102
+
+	measure Margin = [Sales Amount] - [Total Cost]
+		formatString: \$#,0.00;(\$#,0.00);\$#,0.00
+		displayFolder: Core
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000103
+
+	measure 'Margin %' =
+			DIVIDE (
+			    [Margin],
+			    [Sales Amount]
+			)
+		formatString: 0.0%
+		displayFolder: Ratios
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000104
+
+	measure 'Sales by Ship Date' = ```
+			// Uses the inactive Ship Date relationship
+			CALCULATE (
+			    [Sales Amount],
+			    USERELATIONSHIP ( Sales[Ship Date], 'Date'[Date] )
+			)
+			```
+		formatString: \$#,0.00
+		displayFolder: Core
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000105
+
+	measure 'Sales YoY %' =
+			VAR cur = [Sales Amount]
+			VAR prev = CALCULATE ( [Sales Amount], SAMEPERIODLASTYEAR ( 'Date'[Date] ) )
+			RETURN
+			    DIVIDE ( cur - prev, prev )
+		displayFolder: Ratios
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000106
+		formatStringDefinition = IF ( ABS ( [Sales YoY %] ) < 0.01, "0.00%", "0.0%" )
+
+	measure 'Order Count' = DISTINCTCOUNT(Sales[Order Number])
+		formatString: #,0
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000107
+
+	measure 'Legacy Discount' = SUM(Sales[Discount Amount]) * 'Sales'[Old Rate]
+		formatString: #,0.00
+		isHidden
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000108
+
+	column 'Order Number'
+		dataType: string
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000201
+		summarizeBy: none
+		sourceColumn: SalesOrderNumber
+
+	column ProductKey
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000202
+		summarizeBy: none
+		sourceColumn: ProductKey
+
+	column CustomerKey
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000203
+		summarizeBy: none
+		sourceColumn: CustomerKey
+
+	column StoreKey
+		dataType: int64
+		formatString: 0
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000204
+		summarizeBy: sum
+		sourceColumn: StoreKey
+
+	column 'Order Date'
+		dataType: dateTime
+		formatString: Long Date
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000205
+		summarizeBy: none
+		sourceColumn: DateKey
+
+	column 'Ship Date'
+		dataType: dateTime
+		formatString: Long Date
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000206
+		summarizeBy: none
+		sourceColumn: ShipDate
+
+	column Quantity
+		dataType: int64
+		formatString: #,0
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000207
+		summarizeBy: sum
+		sourceColumn: SalesQuantity
+
+	column 'Net Price'
+		dataType: decimal
+		formatString: \$#,0.00
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000208
+		summarizeBy: none
+		sourceColumn: UnitPrice
+
+	column 'Unit Cost'
+		dataType: decimal
+		formatString: \$#,0.00
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000209
+		summarizeBy: none
+		sourceColumn: UnitCost
+
+	column 'Discount Amount'
+		dataType: decimal
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000210
+		summarizeBy: sum
+		sourceColumn: DiscountAmount
+
+	column 'Line Total' = Sales[Quantity] * Sales[Net Price]
+		dataType: decimal
+		formatString: \$#,0.00
+		lineageTag: 0a1b2c3d-0000-0000-0000-000000000211
+		summarizeBy: sum
+
+	partition Sales = m
+		mode: import
+		source =
+				let
+				    Source = #"Sales Base",
+				    #"Changed Type" = Table.TransformColumnTypes(Source, {{"DateKey", type date}, {"ShipDate", type date}})
+				in
+				    #"Changed Type"
+
+	annotation PBI_ResultType = Table

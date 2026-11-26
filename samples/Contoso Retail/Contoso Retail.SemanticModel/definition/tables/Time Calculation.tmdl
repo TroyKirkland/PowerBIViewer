@@ -1,0 +1,39 @@
+table 'Time Calculation'
+	lineageTag: 0a1b2c3d-0000-0000-0005-000000000001
+
+	calculationGroup
+		precedence: 10
+
+		calculationItem Current = SELECTEDMEASURE ()
+
+		calculationItem YTD =
+				CALCULATE ( SELECTEDMEASURE (), DATESYTD ( 'Date'[Date] ) )
+			ordinal: 1
+
+		calculationItem PY =
+				CALCULATE ( SELECTEDMEASURE (), SAMEPERIODLASTYEAR ( 'Date'[Date] ) )
+			ordinal: 2
+
+		calculationItem 'YoY %' =
+				VAR cur = SELECTEDMEASURE ()
+				VAR py = CALCULATE ( SELECTEDMEASURE (), SAMEPERIODLASTYEAR ( 'Date'[Date] ) )
+				RETURN DIVIDE ( cur - py, py )
+			ordinal: 3
+			formatStringDefinition = "0.0%"
+
+	column 'Time Calculation'
+		dataType: string
+		lineageTag: 0a1b2c3d-0000-0000-0005-000000000201
+		summarizeBy: none
+		sourceColumn: Name
+		sortByColumn: Ordinal
+
+	column Ordinal
+		dataType: int64
+		isHidden
+		lineageTag: 0a1b2c3d-0000-0000-0005-000000000202
+		summarizeBy: sum
+		sourceColumn: Ordinal
+
+	partition 'Time Calculation' = calculationGroup
+		mode: import

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/reportExtension/1.0.0/schema.json",
+  "name": "extension",
+  "entities": [
+    {
+      "name": "Key Measures",
+      "measures": [
+        {
+          "name": "Margin vs Target",
+          "dataType": "Double",
+          "expression": "[Margin] - 0.35 * [Sales Amount]",
+          "formatString": "\\$#,0"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+table Product
+	lineageTag: 0a1b2c3d-0000-0000-0001-000000000001
+
+	measure 'Product Count' = COUNTROWS ( Product )
+		formatString: #,0
+		lineageTag: 0a1b2c3d-0000-0000-0001-000000000101
+
+	column ProductKey
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 0a1b2c3d-0000-0000-0001-000000000201
+		summarizeBy: none
+		sourceColumn: ProductKey
+
+	column Product
+		dataType: string
+		lineageTag: 0a1b2c3d-0000-0000-0001-000000000202
+		summarizeBy: none
+		sourceColumn: ProductName
+
+	column Brand
+		dataType: string
+		lineageTag: 0a1b2c3d-0000-0000-0001-000000000203
+		summarizeBy: none
+		sourceColumn: BrandName
+
+	column Category
+		dataType: string
+		lineageTag: 0a1b2c3d-0000-0000-0001-000000000204
+		summarizeBy: none
+		sourceColumn: ProductCategoryName
+		sortByColumn: 'Category Order'
+
+	column 'Category Order'
+		dataType: int64
+		isHidden
+		lineageTag: 0a1b2c3d-0000-0000-0001-000000000205
+		summarizeBy: none
+		sourceColumn: ProductCategoryKey
+
+	column Subcategory
+		dataType: string
+		lineageTag: 0a1b2c3d-0000-0000-0001-000000000206
+		summarizeBy: none
+		sourceColumn: ProductSubcategoryName
+
+	column Colour
+		dataType: string
+		lineageTag: 0a1b2c3d-0000-0000-0001-000000000207
+		summarizeBy: none
+		sourceColumn: ColorName
+
+	column 'Weight (kg)'
+		dataType: double
+		lineageTag: 0a1b2c3d-0000-0000-0001-000000000208
+		summarizeBy: sum
+		sourceColumn: Weight
+
+	hierarchy 'Product Hierarchy'
+		lineageTag: 0a1b2c3d-0000-0000-0001-000000000301
+
+		level Category
+			lineageTag: 0a1b2c3d-0000-0000-0001-000000000302
+			column: Category
+
+		level Subcategory
+			lineageTag: 0a1b2c3d-0000-0000-0001-000000000303
+			column: Subcategory
+
+		level Product
+			lineageTag: 0a1b2c3d-0000-0000-0001-000000000304
+			column: Product
+
+	partition Product = m
+		mode: import
+		source =
+				let
+				    Source = Sql.Database(Server, Database),
+				    DimProduct = Source{[Schema="dbo",Item="vDimProduct"]}[Data]
+				in
+				    DimProduct
+
+	annotation PBI_ResultType = Table

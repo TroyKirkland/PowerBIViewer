@@ -1,0 +1,37 @@
+table Store
+	lineageTag: 0a1b2c3d-0000-0000-0003-000000000001
+
+	column StoreKey
+		dataType: int64
+		isHidden
+		lineageTag: 0a1b2c3d-0000-0000-0003-000000000201
+		summarizeBy: none
+		sourceColumn: StoreKey
+
+	column Store
+		dataType: string
+		lineageTag: 0a1b2c3d-0000-0000-0003-000000000202
+		summarizeBy: none
+		sourceColumn: StoreName
+
+	column Region
+		dataType: string
+		lineageTag: 0a1b2c3d-0000-0000-0003-000000000203
+		summarizeBy: none
+		sourceColumn: Region
+
+	column 'Manager Email'
+		dataType: string
+		isHidden
+		lineageTag: 0a1b2c3d-0000-0000-0003-000000000204
+		summarizeBy: none
+		sourceColumn: ManagerEmail
+
+	partition Store = m
+		mode: directQuery
+		source =
+				let
+				    Source = Sql.Database(Server, Database),
+				    DimStore = Source{[Schema="dbo",Item="DimStore"]}[Data]
+				in
+				    DimStore

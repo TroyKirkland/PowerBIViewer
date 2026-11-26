@@ -1,0 +1,29 @@
+table 'Key Measures'
+	lineageTag: 0a1b2c3d-0000-0000-0007-000000000001
+
+	measure 'Avg Order Value' = DIVIDE ( [Sales Amount], [Order Count] )
+		formatString: \$#,0.00
+		lineageTag: 0a1b2c3d-0000-0000-0007-000000000101
+
+	measure 'Top Brand' =
+			VAR t = TOPN ( 1, VALUES ( Product[Brand] ), [Sales Amount] )
+			RETURN CONCATENATEX ( t, Product[Brand], ", " )
+		lineageTag: 0a1b2c3d-0000-0000-0007-000000000102
+
+	measure 'Report Title' = "Contoso Retail · " & FORMAT ( MAX ( 'Date'[Date] ), "mmm yyyy" )
+		lineageTag: 0a1b2c3d-0000-0000-0007-000000000103
+
+	column Value
+		dataType: string
+		isHidden
+		lineageTag: 0a1b2c3d-0000-0000-0007-000000000201
+		summarizeBy: none
+		sourceColumn: Value
+
+	partition 'Key Measures' = m
+		mode: import
+		source =
+				let
+				    Source = Table.FromRows(Json.Document(Binary.Decompress(Binary.FromText("i44FAA==", BinaryEncoding.Base64), Compression.Deflate)), let _t = ((type nullable text) meta [Serialized.Text = true]) in type table [Value = _t])
+				in
+				    Source

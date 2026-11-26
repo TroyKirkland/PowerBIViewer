@@ -1,0 +1,54 @@
+table Customer
+	lineageTag: 0a1b2c3d-0000-0000-0002-000000000001
+
+	column CustomerKey
+		dataType: int64
+		isHidden
+		formatString: 0
+		lineageTag: 0a1b2c3d-0000-0000-0002-000000000201
+		summarizeBy: none
+		sourceColumn: CustomerKey
+
+	column Customer
+		dataType: string
+		lineageTag: 0a1b2c3d-0000-0000-0002-000000000202
+		summarizeBy: none
+		sourceColumn: FullName
+
+	column City
+		dataType: string
+		dataCategory: City
+		lineageTag: 0a1b2c3d-0000-0000-0002-000000000203
+		summarizeBy: none
+		sourceColumn: City
+
+	column State
+		dataType: string
+		dataCategory: StateOrProvince
+		lineageTag: 0a1b2c3d-0000-0000-0002-000000000204
+		summarizeBy: none
+		sourceColumn: StateProvinceName
+
+	column 'Birth Date'
+		dataType: dateTime
+		isHidden
+		lineageTag: 0a1b2c3d-0000-0000-0002-000000000205
+		summarizeBy: none
+		sourceColumn: BirthDate
+
+	column 'Age Band' =
+			VAR age = DATEDIFF ( Customer[Birth Date], TODAY (), YEAR )
+			RETURN
+			    SWITCH ( TRUE (), age < 25, "Under 25", age < 45, "25-44", age < 65, "45-64", "65+" )
+		dataType: string
+		lineageTag: 0a1b2c3d-0000-0000-0002-000000000206
+		summarizeBy: none
+
+	partition Customer = m
+		mode: import
+		source =
+				let
+				    Source = Sql.Database(Server, Database),
+				    DimCustomer = Source{[Schema="dbo",Item="DimCustomer"]}[Data]
+				in
+				    DimCustomer

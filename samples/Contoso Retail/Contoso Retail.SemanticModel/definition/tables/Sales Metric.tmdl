@@ -1,0 +1,39 @@
+/// Field parameter that lets report users switch the measure on charts
+table 'Sales Metric'
+	lineageTag: 0a1b2c3d-0000-0000-0006-000000000001
+
+	column 'Sales Metric'
+		dataType: string
+		lineageTag: 0a1b2c3d-0000-0000-0006-000000000201
+		summarizeBy: none
+		sourceColumn: [Value1]
+		sortByColumn: 'Sales Metric Order'
+
+		extendedProperty ParameterMetadata =
+				{
+				  "version": 3,
+				  "kind": 2
+				}
+
+	column 'Sales Metric Fields'
+		dataType: string
+		isHidden
+		lineageTag: 0a1b2c3d-0000-0000-0006-000000000202
+		summarizeBy: none
+		sourceColumn: [Value2]
+
+	column 'Sales Metric Order'
+		dataType: int64
+		isHidden
+		lineageTag: 0a1b2c3d-0000-0000-0006-000000000203
+		summarizeBy: sum
+		sourceColumn: [Value3]
+
+	partition 'Sales Metric' = calculated
+		mode: import
+		source =
+				{
+				    ("Sales", NAMEOF('Sales'[Sales Amount]), 0),
+				    ("Margin", NAMEOF('Sales'[Margin]), 1),
+				    ("Orders", NAMEOF('Sales'[Order Count]), 2)
+				}

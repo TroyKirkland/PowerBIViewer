@@ -1,0 +1,7 @@
+/// Managers only see their own stores
+role 'Store Managers'
+	modelPermission: read
+
+	tablePermission Store = [Manager Email] = USERPRINCIPALNAME ()
+
+	member manager@contoso.com

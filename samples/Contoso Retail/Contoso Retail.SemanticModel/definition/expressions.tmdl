@@ -1,0 +1,25 @@
+/// SQL Server that hosts the Contoso warehouse
+expression Server = "contoso-sql.database.windows.net" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]
+	lineageTag: 6c1f0a2e-1b1d-4f5e-9a1a-0e5b3c1d2a01
+	queryGroup: Parameters
+
+	annotation PBI_ResultType = Text
+
+expression Database = "ContosoDW" meta [IsParameterQuery=true, Type="Text", IsParameterQueryRequired=true]
+	lineageTag: 6c1f0a2e-1b1d-4f5e-9a1a-0e5b3c1d2a02
+	queryGroup: Parameters
+
+	annotation PBI_ResultType = Text
+
+/// Staging query shared by the Sales table. Not loaded to the model.
+expression 'Sales Base' =
+		let
+		    Source = Sql.Database(Server, Database),
+		    FactSales = Source{[Schema="dbo",Item="FactOnlineSales"]}[Data],
+		    #"Removed Columns" = Table.RemoveColumns(FactSales, {"ETLLoadID", "LoadDate", "UpdateDate"})
+		in
+		    #"Removed Columns"
+	lineageTag: 6c1f0a2e-1b1d-4f5e-9a1a-0e5b3c1d2a03
+	queryGroup: 'Shared queries'
+
+	annotation PBI_ResultType = Table
